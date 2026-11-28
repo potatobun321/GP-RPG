@@ -101,6 +101,20 @@ local function advanceStep(ctx)
                 ctx.flags.set(step.name, step.value)
             end
 
+        elseif cmd == "sound" then
+            if ctx.audio and step.id then
+                ctx.audio.playSFX(step.id, { volume = step.volume, pitch = step.pitch })
+            end
+
+        elseif cmd == "music" then
+            if ctx.audio then
+                if step.id then
+                    ctx.audio.playMusic(step.id, { fadeIn = step.fadeIn, loop = step.loop })
+                else
+                    ctx.audio.stopMusic(step.fadeOut)
+                end
+            end
+
         elseif cmd == "move" then
             local eid = resolveEntity(ctx, step.target)
             local ts = (ctx.world and ctx.world.tileSize) or 32

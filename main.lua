@@ -22,6 +22,9 @@ function love.load()
     local AnimationManager = require('engine.core.animation')
     AnimationManager.verifyAll(Factory)
 
+    local Audio = require('engine.core.audio')
+    Audio.load()
+
     Context.scene = SceneGame
     _G.game       = SceneGame   -- console REPL alias only
     Context.scene:load()
@@ -37,6 +40,7 @@ end
 
 function love.update(dt)
     dt = math.min(dt, 0.033) -- Cap dt to 30fps equivalent to prevent teleporting/stuttering during lag spikes
+    require('engine.core.audio').update(dt)
     local s = Context.scene
     if s and s.update then s:update(dt) end
 end

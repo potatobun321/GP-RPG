@@ -4,12 +4,13 @@ local Context  = require('engine.core.context')
 local Input    = require('engine.core.input')
 local Theme    = require('engine.core.theme')
 
-local _Camera, _PluginLoader, _StoryManager, _Factory, _Console
+local _Camera, _PluginLoader, _StoryManager, _Factory, _Console, _Audio
 local function getCamera()       if not _Camera       then _Camera       = require('engine.core.camera') end; return _Camera end
 local function getPluginLoader() if not _PluginLoader then _PluginLoader = require('engine.core.plugin_loader') end; return _PluginLoader end
 local function getStoryManager() if not _StoryManager then _StoryManager = require('engine.narrative.story_manager') end; return _StoryManager end
 local function getFactory()      if not _Factory      then _Factory      = require('engine.core.factory') end; return _Factory end
 local function getConsole()      if not _Console      then _Console      = require('engine.core.console') end; return _Console end
+local function getAudio()        if not _Audio        then _Audio        = require('engine.core.audio') end; return _Audio end
 
 local SYS_QUERIES = {
     PlayerInput = { sig = "Velocity|PlayerInput", req = {"Velocity", "PlayerInput"} },
@@ -223,6 +224,16 @@ function Systems.TileEffectSystem(dt, world)
 
         local tileData = world:getTileData(gx, gy)
         if tileData and tileData.flags then
+            if tileData.flags.footstepSound then
+                local vel = Registry.get(id, "Velocity")
+                if vel and (vel.dx ~= 0 or vel.dy ~= 0) then
+                    vel._stepTimer = (vel._stepTimer or 0) - dt
+                    if vel._stepTimer <= 0 then
+                        getAudio().playSFX(tileData.flags.footstepSound, { jitter = 0.08 })
+                        vel._stepTimer = 0.28
+                    end
+                end
+            end
             if tileData.flags.healthAffect then
                 health.current = health.current + (tileData.flags.healthAffect * dt)
                 if health.current < 0   then health.current = 0          end
@@ -424,6 +435,15 @@ function Systems.TokenSystem(dt)
                 if attrs and attrs.story_id then
                     getStoryManager().startStory(attrs.story_id)
                 end
+                table.remove(q, i)
+            elseif token == "PlaySound" then
+                local attrs = Registry.get(id, "Attributes")
+                if attrs and attrs.sound_id then
+                    getAudio().playSFX(attrs.sound_id)
+                end
+                table.remove(q, i)
+            elseif string.sub(token, 1, 10) == "PlaySound_" then
+                getAudio().playSFX(string.sub(token, 11))
                 table.remove(q, i)
             elseif string.sub(token, 1, 17) == "ReplaceComposite_" then
                 local newComp = string.sub(token, 18)

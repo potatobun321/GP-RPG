@@ -415,6 +415,33 @@ function Console.setupGlobals(game)
         end
     }
     
+    Console.env.audio = {
+        list = function()
+            local Audio = require('engine.core.audio')
+            local sfx, music = Audio.list()
+            Console.log("--- AUDIO SFX (" .. #sfx .. ") ---", {0, 1, 1})
+            Console.log(#sfx > 0 and ("  " .. table.concat(sfx, ", ")) or "  (none in content/audio/sfx/)", {0.8, 0.8, 0.8})
+            Console.log("--- AUDIO MUSIC (" .. #music .. ") ---", {0, 1, 1})
+            Console.log(#music > 0 and ("  " .. table.concat(music, ", ")) or "  (none in content/audio/music/)", {0.8, 0.8, 0.8})
+        end,
+        sfx = function(id)
+            local Audio = require('engine.core.audio')
+            if not Audio.playSFX(id) then Console.log("SFX not found: " .. tostring(id), {1, 0.3, 0.3}) end
+        end,
+        music = function(id)
+            local Audio = require('engine.core.audio')
+            if not Audio.playMusic(id) then Console.log("Music not found: " .. tostring(id), {1, 0.3, 0.3}) end
+        end,
+        stop = function()
+            require('engine.core.audio').stopMusic(0.3)
+        end,
+        vol = function(bus, val)
+            local Audio = require('engine.core.audio')
+            Audio.setVolume(bus, val)
+            Console.log(string.format("Audio %s = %.2f", tostring(bus), Audio.getVolume(bus)), {0, 1, 0})
+        end,
+    }
+
     Console.env.history = function()
         Console.log("--- COMMAND HISTORY ---", {0, 1, 1})
         for i, h in ipairs(Console.history) do
@@ -506,6 +533,7 @@ function Console.setupGlobals(game)
             Console.log("--- TOOLS & PLUGINS ---", C)
             Console.log("edit | anim | plugin.list | plugin.run X | plugin.reload", W)
             Console.log("zoom.set N | zoom.temp N | zoom.temp clear | theme.X", W)
+            Console.log("audio.list | audio.sfx X | audio.music X | audio.stop | audio.vol bus val", W)
             return
         end
 
@@ -551,9 +579,17 @@ function Console.execute(line, game)
     elseif line == "flag.list" then rewritten = "flag.list()"
     elseif line == "plugin.list" then rewritten = "plugin.list()"
     elseif line == "plugin.reload" then rewritten = "plugin.reload()"
+    elseif line == "audio.list" then rewritten = "audio.list()"
+    elseif line == "audio.stop" then rewritten = "audio.stop()"
     elseif require('engine.core.plugin_loader').plugins[line] then
         rewritten = "plugin.run('" .. line .. "')"
     else
+        local acmd, a1, a2 = line:match("^audio%.([a-z]+) ([^ ]+) *(.*)$")
+        if acmd == "sfx" or acmd == "music" then
+            rewritten = "audio." .. acmd .. "('" .. a1 .. "')"
+        elseif acmd == "vol" and a2 ~= "" then
+            rewritten = "audio.vol('" .. a1 .. "', " .. a2 .. ")"
+        end
         local htopic = line:match("^help%.([a-z]+)$")
         if htopic then
             rewritten = "help('" .. htopic .. "')"
@@ -648,7 +684,8 @@ end
 
 local function autocomplete()
     local envKeys = {
-        "anim", "charc", "clear", "composite.inspect ", "debug", "deletemap.", "duplicatemap.",
+        "anim", "audio.list", "audio.music ", "audio.sfx ", "audio.stop", "audio.vol ",
+        "charc", "clear", "composite.inspect ", "debug", "deletemap.", "duplicatemap.",
         "edit", "entity.list", "flag.get ", "flag.list", "flag.set ", "flag.toggle ",
         "help", "history", "hp.", "spd.", "atk.", "def.", "endr.", "int.",
         "listmaps", "listsaves", "loadgame", "loadmap.", "newmap.",

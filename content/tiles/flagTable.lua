@@ -9,5 +9,6 @@ return {
     healthAffect = 0,      -- HP change per second
     interactable = false,  -- Can the player interact with this?
     interactMessage = false, -- Message displayed on interaction
+    footstepSound = false,   -- SFX id in content/audio/sfx/ played while walking
     destructible = false   -- Can this tile be destroyed?
 }

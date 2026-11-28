@@ -52,6 +52,7 @@ function PluginLoader.buildContext()
             flags    = require('engine.state.flag_manager'),
             events   = _G.Event,
             console  = require('engine.core.console'),
+            audio    = require('engine.core.audio'),
             plugins  = PluginLoader.plugins,
             call     = PluginLoader.call,
             game     = game,
