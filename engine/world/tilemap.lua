@@ -390,15 +390,31 @@ function Tilemap:update(dt)
     end
     if not advanced then return end
 
-    for _, row in pairs(self.chunks) do
-        for _, chunk in pairs(row) do
-            for typeId, clock in pairs(advanced) do
-                local group = chunk.animGroups[typeId]
-                if group then
-                    local n = #clock.quads
-                    for _, entry in ipairs(group.entries) do
-                        local idx = ((clock.frame - 1 + (entry.offset or 0)) % n) + 1
-                        group.batch:set(entry.id, clock.quads[idx], entry.px, entry.py, 0, entry.sx, entry.sy)
+    local Camera = getCamera()
+    local sw, sh = love.graphics.getDimensions()
+    local x0, y0 = Camera:screenToWorld(0, 0)
+    local x1, y1 = Camera:screenToWorld(sw, sh)
+    local chunkPx = CHUNK_SIZE * self.tileSize
+    local minCx = math.floor(x0 / chunkPx)
+    local maxCx = math.floor(x1 / chunkPx)
+    local minCy = math.floor(y0 / chunkPx)
+    local maxCy = math.floor(y1 / chunkPx)
+
+    for cy = minCy, maxCy do
+        local row = self.chunks[cy]
+        if row then
+            for cx = minCx, maxCx do
+                local chunk = row[cx]
+                if chunk then
+                    for typeId, clock in pairs(advanced) do
+                        local group = chunk.animGroups[typeId]
+                        if group then
+                            local n = #clock.quads
+                            for _, entry in ipairs(group.entries) do
+                                local idx = ((clock.frame - 1 + (entry.offset or 0)) % n) + 1
+                                group.batch:set(entry.id, clock.quads[idx], entry.px, entry.py, 0, entry.sx, entry.sy)
+                            end
+                        end
                     end
                 end
             end

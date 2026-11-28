@@ -16,6 +16,7 @@ local Editor = {
     selectedTileId = "grass",
     selectedComposite = "InteractiveNPC",
     animX          = nil,
+    scrollY        = 0,
     panelWidth     = PANEL_W,
     showPopup      = false,
     popupStep      = 1,
@@ -336,6 +337,11 @@ end
 
 function Editor.wheelmoved(x, y)
     if not Editor.isActive or Editor.showPopup then return end
+    local mx = love.mouse.getX()
+    if Editor.animX and mx >= Editor.animX then
+        Editor.scrollY = math.min(0, (Editor.scrollY or 0) + y * 28)
+        return
+    end
     local Camera = require('engine.core.camera')
     local p = Camera.profiles.editor
     p.targetScale = math.max(0.1, math.min(10, p.targetScale + y * 0.2))
@@ -343,6 +349,7 @@ end
 
 -- ── Draw ──────────────────────────────────────────────────────────────────────
 function Editor.draw(world)
+    if not Editor.animX then Editor.animX = love.graphics.getWidth() end
     if not Editor.isActive and Editor.animX >= love.graphics.getWidth() - 1 then return end
 
     local colors = Theme.get()
@@ -452,7 +459,14 @@ function Editor.draw(world)
     love.graphics.rectangle("fill", Editor.animX + 16, 38, Editor.panelWidth - 32, 1)
 
     -- ── Palette list (Composites in entity mode, Tiles otherwise) ─────────────
-    local y = 50
+    local listTop = 46
+    local listH   = sh - listTop - 8
+    local itemCount = (Editor.toolMode == "entity") and #(Editor._cachedComposites or {}) or #(Editor._cachedTileIds or {})
+    local maxScroll = math.max(0, itemCount * 34 - listH)
+    Editor.scrollY = math.max(-maxScroll, math.min(0, Editor.scrollY or 0))
+
+    love.graphics.setScissor(Editor.animX, listTop, Editor.panelWidth, listH)
+    local y = 50 + Editor.scrollY
     if Editor.toolMode == "entity" then
         local comps = Editor._cachedComposites or {}
         for _, name in ipairs(comps) do
@@ -517,11 +531,12 @@ function Editor.draw(world)
         end
         love.graphics.setScissor(rowX, y - 4, rowW - 6, 30)
         love.graphics.print(def.name .. " [" .. id .. "]", rowX + 34, y + 5)
-        love.graphics.setScissor()
+        love.graphics.setScissor(Editor.animX, listTop, Editor.panelWidth, listH)
 
         y = y + 34
     end
     end
+    love.graphics.setScissor()
 
     -- Top center toolbar (Undo / Area / Cbounds / Entity / Redo)
     if Editor.isActive or Editor.animX < love.graphics.getWidth() - 1 then
