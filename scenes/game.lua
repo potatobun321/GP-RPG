@@ -13,27 +13,38 @@ local StoryManager = require('engine.narrative.story_manager')
 local PluginLoader = require('engine.core.plugin_loader')
 local LayerStack   = require('engine.core.layer_stack')
 local DebugOverlay = require('engine.core.debug_overlay')
+local Input        = require('engine.core.input')
 
 local Game = {}
 
 function Game:spawnDefaultEntities()
     if self.playerId and Registry.entities[self.playerId] then return end
 
-    self.playerId = Factory.createCharacterEntity(0, 0, "player")
-    Registry.add(self.playerId, "PlayerInput", Components.PlayerInput())
+    local pCfg = (Context.pack and type(Context.pack.player) == "table") and Context.pack.player or {}
+    if not Context.pack or Context.pack.player ~= false then
+        self.playerId = Factory.createCharacterEntity(pCfg.x or 0, pCfg.y or 0, pCfg.character or "player")
+        local pTrans = Registry.get(self.playerId, "Transform")
+        if pTrans and pCfg.z then pTrans.z = pCfg.z end
+        Registry.add(self.playerId, "PlayerInput", Components.PlayerInput())
+    end
 
-    -- Fallback MVP NPC only if the loaded map has no declarative entities
-    if not self.world.entities or #self.world.entities == 0 then
-        self.npcId = Factory.createCharacterEntity(-64, -32, "player")
-        Factory.applyComposite(self.npcId, "InteractiveNPC")
+    -- Optional fallback NPC only if explicitly enabled in pack.lua and map has no entities
+    local npcCfg = Context.pack and Context.pack.fallbackNpc
+    if npcCfg and (not self.world.entities or #self.world.entities == 0) then
+        local nx = (type(npcCfg) == "table" and npcCfg.x) or -64
+        local ny = (type(npcCfg) == "table" and npcCfg.y) or -32
+        local nChar = (type(npcCfg) == "table" and npcCfg.character) or "player"
+        local nComp = (type(npcCfg) == "table" and npcCfg.composite) or "InteractiveNPC"
+        self.npcId = Factory.createCharacterEntity(nx, ny, nChar)
+        Factory.applyComposite(self.npcId, nComp)
         local npcTrans = Registry.get(self.npcId, "Transform")
         if npcTrans then
-            npcTrans.x = -64
-            npcTrans.y = -32
+            npcTrans.x = nx
+            npcTrans.y = ny
         end
     end
 
-    local pTrans = Registry.get(self.playerId, "Transform")
+    local pTrans = self.playerId and Registry.get(self.playerId, "Transform")
     if pTrans then
         Context.lastTeleportTile = {
             x = math.floor((pTrans.x + pTrans.w / 2) / self.world.tileSize),
@@ -65,10 +76,6 @@ function Game:buildLayers()
         textinput    = function(t) if Console.isOpen then Console.textinput(t); return true end end,
         wheelmoved   = function(x, y) if Console.isOpen then Console.wheelmoved(x, y); return true end end,
         keypressed   = function(key)
-            if key == "f3" then
-                DebugOverlay.toggle()
-                return true
-            end
             if key == "`" or key == "~" or key == "f1" then
                 Console.toggle()
                 return true
@@ -76,6 +83,14 @@ function Game:buildLayers()
             if Console.isOpen then
                 Console.keypressed(key, self)
                 return true
+            end
+            if DebugOverlay.keypressed(key, self) then
+                return true
+            end
+        end,
+        mousepressed = function(x, y, btn)
+            if not Console.isOpen then
+                return DebugOverlay.mousepressed(x, y, btn, self)
             end
         end,
     })
@@ -116,9 +131,12 @@ function Game:buildLayers()
     -- 4. Active Plugins
     self.layers:push({
         blocksInput   = function() return PluginLoader.hasExclusiveInput() end,
-        update        = function(dt) PluginLoader.update(dt) end,
+        update        = function(dt)
+            local effDt = DebugOverlay.filterDt(dt)
+            if effDt > 0 then PluginLoader.update(effDt) end
+        end,
         draw          = function() PluginLoader.draw() end,
-        keypressed    = function(key) PluginLoader.keypressed(key) end,
+        keypressed    = function(key) return PluginLoader.keypressed(key) end,
         mousepressed  = function(x, y, btn, istouch, presses) return PluginLoader.mousepressed(x, y, btn, istouch, presses) end,
         mousereleased = function(x, y, btn, istouch, presses) return PluginLoader.mousereleased(x, y, btn, istouch, presses) end,
         mousemoved    = function(x, y, dx, dy, istouch) PluginLoader.mousemoved(x, y, dx, dy, istouch) end,
@@ -128,39 +146,35 @@ function Game:buildLayers()
     -- 5. Core Gameplay & ECS (bottom layer)
     self.layers:push({
         update = function(dt)
-            if not PluginLoader.hasExclusiveInput() then
-                Systems.PlayerInputSystem(dt)
+            local effDt = DebugOverlay.filterDt(dt)
+            if effDt > 0 then
+                PluginLoader.runSystems("pre_update", effDt)
+                Systems.MovementSystem(effDt, self.world)
+                Systems.AnimationControllerSystem()
+                Systems.AnimationSystem(effDt)
+                Systems.HoverSystem(effDt)
+                Systems.TokenSystem(effDt)
+                PluginLoader.runSystems("update", effDt)
+                if self.world and self.world.update then self.world:update(effDt) end
             end
-            Systems.MovementSystem(dt, self.world)
-            Systems.TileEffectSystem(dt, self.world)
-            Systems.AnimationControllerSystem()
-            Systems.AnimationSystem(dt)
-            Systems.HoverSystem(dt)
-            Systems.TokenSystem(dt)
-            if self.world and self.world.update then self.world:update(dt) end
 
             local trans = self.playerId and Registry.get(self.playerId, "Transform") or nil
             local tx = Camera.x
             local ty = Camera.y
             if trans then
-                local shiftDown = love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift")
-                Camera.profiles.gameplay.tempZoomActive = (love.keyboard.isDown("z") and shiftDown)
+                Camera.setTempZoom(Input.isActionDown("temp_zoom"))
                 tx = trans.x + trans.w / 2
                 ty = trans.y + trans.h / 2
             end
             Camera:update(dt, tx, ty, self.world)
         end,
         draw = function()
-            Systems.UISystem()
+            PluginLoader.runSystems("ui")
         end,
         keypressed = function(key)
-            if key == "f" and (love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift")) then
+            if Input.matchesKey("free_cam", key) then
                 Camera.isFreeCam = not Camera.isFreeCam
                 Console.log("Free Camera: " .. tostring(Camera.isFreeCam), {0.5, 1, 0.5})
-                return true
-            end
-            if key == "e" then
-                Systems.InteractionSystem(self.playerId, self.world)
                 return true
             end
         end,
@@ -178,7 +192,7 @@ function Game:load()
     Registry.clear()
     StoryManager.init()
 
-    self.currentMapName = "map1"
+    self.currentMapName = (Context.pack and Context.pack.startMap) or "map1"
     self.world = Tilemap.new(31, 31, 32)
     self.world:loadMap(self.currentMapName)
     if self.world.mapZoomLevel then
@@ -190,7 +204,9 @@ function Game:load()
     if not self._mapEventRegistered then
         self._mapEventRegistered = true
         Event.on("change_map", function(targetMap, targetX, targetY)
-            self.world:saveMap(self.currentMapName)
+            if Editor and Editor.hasUnsavedEdits then
+                self.world:saveMap(self.currentMapName)
+            end
             self.currentMapName = targetMap
             self.world:loadMap(self.currentMapName)
 
@@ -205,6 +221,8 @@ function Game:load()
                 if trans then
                     trans.x = (targetX or 0) * self.world.tileSize
                     trans.y = (targetY or 0) * self.world.tileSize
+                    local destTile = self.world.getTileData and self.world:getTileData(targetX or 0, targetY or 0)
+                    trans.z = (destTile and destTile.flags and destTile.flags.z) or 0
                 end
             end
             Context.lastTeleportTile = {x = targetX or 0, y = targetY or 0}
@@ -222,12 +240,16 @@ end
 
 function Game:update(dt)
     self.layers:update(dt)
+    DebugOverlay.endUpdate()
 end
 
 function Game:draw()
     Camera:attach()
-    self.world:draw()
+    local layerAlphas = Editor.isActive and Editor.getLayerAlphas and Editor.getLayerAlphas() or nil
+    self.world:draw(1, 3, layerAlphas)
     Systems.RenderSystem()
+    PluginLoader.runSystems("draw")
+    self.world:draw(4, 4, layerAlphas)
     DebugOverlay.drawWorld(self.world)
     Camera:detach()
 

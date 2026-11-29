@@ -11,18 +11,22 @@ function Transition.findReturnTile(targetMap, currentMap, targetLinkId, excludeX
     local sameMap = (targetMap == currentMap)
 
     if sameMap then
-        local grid = _G.game and _G.game.world and _G.game.world.grid
-        if grid then
-            for gy, row in pairs(grid) do
-                for gx, tdata in pairs(row) do
-                    if tdata.typeId == "scene" then
-                        if excludeX and excludeY and gx == excludeX and gy == excludeY then
-                            -- skip origin tile
-                        else
-                            local defaults = Factory.getTile("scene").flags or {}
-                            local finalLinkId = (tdata.flags and tdata.flags.linkId) or defaults.linkId
-                            if finalLinkId == targetLinkId then
-                                return gx, gy
+        local world = _G.game and _G.game.world
+        local layers = world and world.layers or (world and world.grid and { world.grid })
+        if layers then
+            local defaults = Factory.getTile("scene").flags or {}
+            for l = 1, math.min(3, #layers) do
+                local grid = layers[l]
+                if grid then
+                    for gy, row in pairs(grid) do
+                        for gx, tdata in pairs(row) do
+                            if tdata.typeId == "scene" then
+                                if not (excludeX and excludeY and gx == excludeX and gy == excludeY) then
+                                    local finalLinkId = (tdata.flags and tdata.flags.linkId) or defaults.linkId
+                                    if finalLinkId == targetLinkId then
+                                        return gx, gy
+                                    end
+                                end
                             end
                         end
                     end

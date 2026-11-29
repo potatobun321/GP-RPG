@@ -8,21 +8,70 @@ local Console = {
     history = {},
     historyIndex = 0,
     logs = {},
-    maxLogs = 100,
+    maxLogs = 150,
     scrollOffset = 0,
     animY = -1000,
+    _acMatches = nil,
+    _acIndex = 0,
     env = setmetatable({
-        print = print, math = math, string = string, table = table,
+        math = math, string = string, table = table,
         tostring = tostring, tonumber = tonumber, pairs = pairs,
         ipairs = ipairs, type = type
     }, {__index = _G})
 }
 
+local function formatValue(v, depth)
+    local t = type(v)
+    if t ~= "table" then return tostring(v) end
+    depth = depth or 0
+    if depth >= 2 then return "{...}" end
+    local parts, count = {}, 0
+    for k, val in pairs(v) do
+        count = count + 1
+        if count > 8 then
+            table.insert(parts, "...")
+            break
+        end
+        local ks = (type(k) == "string" and k:match("^[%a_][%w_]*$")) and k or ("[" .. tostring(k) .. "]")
+        local vs = (type(val) == "string") and string.format("%q", val) or formatValue(val, depth + 1)
+        table.insert(parts, ks .. "=" .. vs)
+    end
+    return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
 function Console.log(text, color)
     local c = color or {1, 1, 1}
-    table.insert(Console.logs, {text = tostring(text), color = c})
-    if #Console.logs > Console.maxLogs then table.remove(Console.logs, 1) end
-    print("[CONSOLE] " .. tostring(text))
+    local raw = tostring(text)
+    local font = love.graphics and love.graphics.getFont and love.graphics.getFont()
+    local maxW = (love.graphics and love.graphics.getWidth and (love.graphics.getWidth() - 24)) or nil
+
+    for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+        if font and maxW and maxW > 100 and font.getWrap then
+            local _, wrapped = font:getWrap(line, maxW)
+            if wrapped and #wrapped > 0 then
+                for _, wl in ipairs(wrapped) do
+                    table.insert(Console.logs, { text = wl, color = c })
+                    if #Console.logs > Console.maxLogs then table.remove(Console.logs, 1) end
+                end
+            else
+                table.insert(Console.logs, { text = line, color = c })
+                if #Console.logs > Console.maxLogs then table.remove(Console.logs, 1) end
+            end
+        else
+            table.insert(Console.logs, { text = line, color = c })
+            if #Console.logs > Console.maxLogs then table.remove(Console.logs, 1) end
+        end
+    end
+    print("[CONSOLE] " .. raw)
+end
+
+Console.env.print = function(...)
+    local n = select("#", ...)
+    local parts = {}
+    for i = 1, n do
+        parts[i] = formatValue(select(i, ...), 0)
+    end
+    Console.log(table.concat(parts, "  "), {0.85, 0.95, 1})
 end
 
 function Console.clear()
@@ -52,22 +101,39 @@ function Console.setupGlobals(game)
         end
     end
 
+    local function saveIfEdited()
+        if Context.editor and Context.editor.hasUnsavedEdits and game.world and not game.world._isIsolated then
+            game.world:saveMap(game.currentMapName)
+        end
+    end
+
+    local function syncCameraToWorld()
+        local Camera = require('engine.core.camera')
+        if game.world and game.world.mapZoomLevel then
+            Camera.profiles.gameplay.zoomLevel = game.world.mapZoomLevel
+            Camera.profiles.gameplay.targetZoomLevel = game.world.mapZoomLevel
+        end
+        Camera.customBounds = game.world and game.world.customBounds or nil
+    end
+
     Console.env.newmap = function(name)
         if not name then return Console.log("Need a map name!", {1,0,0}) end
         if love.filesystem.getInfo("maps/" .. name .. ".json") or love.filesystem.getInfo("content/maps/" .. name .. ".json") then
             return Console.log("Map already exists!", {1,0,0})
         end
-        game.world:saveMap(game.currentMapName)
+        saveIfEdited()
         game.currentMapName = name
         game.world:loadMap("template")
+        syncCameraToWorld()
         game.world:saveMap(name)
         Console.log("Created new map: " .. name, {0, 1, 0})
     end
 
     Console.env.duplicatemap = function(src, dest)
         if not src or not dest then return Console.log("Need src and dest names!", {1,0,0}) end
-        game.world:saveMap(game.currentMapName)
+        saveIfEdited()
         game.world:loadMap(src)
+        syncCameraToWorld()
         game.currentMapName = dest
         game.world:saveMap(dest)
         Console.log("Duplicated " .. src .. " to " .. dest, {0, 1, 0})
@@ -108,9 +174,10 @@ function Console.setupGlobals(game)
         if not love.filesystem.getInfo("maps/" .. name .. ".json") and not love.filesystem.getInfo("content/maps/" .. name .. ".json") and not love.filesystem.getInfo("content/maps/" .. name .. ".lua") then
              return Console.log("Map not found: " .. name, {1,0,0})
         end
-        game.world:saveMap(game.currentMapName)
+        saveIfEdited()
         game.currentMapName = name
         game.world:loadMap(name)
+        syncCameraToWorld()
         Console.log("Loaded map: "..name, {0, 1, 0})
     end
     Console.env.edit = function()
@@ -122,12 +189,7 @@ function Console.setupGlobals(game)
             Console.log("Editor module not found", {1, 0, 0})
         end
     end
-    Console.env.speed = function(s) 
-        if Console.env.vel then 
-            Console.env.vel.baseSpeed = s 
-            Console.log("Base speed set to: "..s, {0, 1, 0}) 
-        end 
-    end
+    Console.env.speed = function(s) Console.env.spd(s) end
     
     Console.env.theme = function(t)
         if Theme.set(t) then
@@ -263,6 +325,10 @@ function Console.setupGlobals(game)
         end
     }
 
+    Console.env.neofetch = function()
+        require('tools.neofetch').run(Console, game)
+    end
+
     Console.env.charc = function()
         if not game.playerId then return Console.log("No player", {1,0,0}) end
         local Registry = require('engine.ecs.registry')
@@ -271,11 +337,13 @@ function Console.setupGlobals(game)
         local cstats = Registry.get(game.playerId, "CharacterStats")
         local stats = cstats and cstats.stats or {atk=0, def=0, endr=0, int=0}
         
+        local hpStr  = health and (math.ceil(health.current) .. "/" .. health.max) or "N/A"
+        local spdStr = vel and tostring(vel.baseSpeed) or "N/A"
         Console.log("+-------------------+", {0, 1, 1})
         Console.log("| STAT  | VALUE     |", {0, 1, 1})
         Console.log("+-------------------+", {0, 1, 1})
-        Console.log(string.format("| %-5s | %-9s |", "HP", math.ceil(health.current) .. "/" .. health.max), {0.2, 1, 0.2})
-        Console.log(string.format("| %-5s | %-9d |", "SPD", vel.baseSpeed), {1, 1, 0})
+        Console.log(string.format("| %-5s | %-9s |", "HP", hpStr), {0.2, 1, 0.2})
+        Console.log(string.format("| %-5s | %-9s |", "SPD", spdStr), {1, 1, 0})
         Console.log(string.format("| %-5s | %-9d |", "ATK", stats.atk), {1, 0.2, 0.2})
         Console.log(string.format("| %-5s | %-9d |", "DEF", stats.def), {0.2, 0.5, 1})
         Console.log(string.format("| %-5s | %-9d |", "ENDR", stats.endr), {0.8, 0.5, 0.2})
@@ -482,19 +550,38 @@ function Console.setupGlobals(game)
         Console.log("Debug Overlay: " .. (on and "ON" or "OFF"), on and {0.3, 1, 0.5} or {1, 0.7, 0.3})
     end
 
-    Console.env.tp = function(gx, gy)
+    Console.env.tp = function(gx, gy, gz)
         gx, gy = tonumber(gx), tonumber(gy)
         if not gx or not gy or not game.playerId or not game.world then
-            return Console.log("Usage: tp.gx.gy (e.g. tp.0.0)", {1, 0.2, 0.2})
+            return Console.log("Usage: tp.gx.gy[.z] (e.g. tp.0.0)", {1, 0.2, 0.2})
         end
         local t = Registry.get(game.playerId, "Transform")
         if t then
             t.x = gx * game.world.tileSize
             t.y = gy * game.world.tileSize
+            if gz ~= nil then t.z = tonumber(gz) or 0 end
             Context.lastTeleportTile = { x = gx, y = gy }
-            Console.log(string.format("Teleported to (%d, %d)", gx, gy), {0, 1, 0})
+            Console.log(string.format("Teleported to (%d, %d, z=%d)", gx, gy, t.z or 0), {0, 1, 0})
         end
     end
+
+    Console.env.tileset = {
+        list = function()
+            local Factory = require('engine.core.factory')
+            local counts = {}
+            for _, def in pairs(Factory.tiles) do
+                local ts = def.tileset or "Core"
+                counts[ts] = (counts[ts] or 0) + 1
+            end
+            local names = {}
+            for k in pairs(counts) do table.insert(names, k) end
+            table.sort(names)
+            Console.log("--- TILESETS ---", {0, 1, 1})
+            for _, k in ipairs(names) do
+                Console.log(string.format("  %-18s (%d tiles)", k, counts[k]), {0.9, 0.9, 0.9})
+            end
+        end
+    }
 
     Console.env.entity = {
         list = function()
@@ -526,26 +613,105 @@ function Console.setupGlobals(game)
             return
         elseif topic == "stats" then
             Console.log("--- PLAYER & DEBUG ---", C)
-            Console.log("charc | hp.N | spd.N | atk.N | def.N | endr.N | int.N", W)
-            Console.log("tp.gx.gy | entity.list | debug (F3)", W)
+            Console.log("charc | hp.N | spd.N | z.N | atk.N | def.N | endr.N | int.N", W)
+            Console.log("tp.gx.gy[.z] | entity.list | debug (F3)", W)
             return
         elseif topic == "tools" then
             Console.log("--- TOOLS & PLUGINS ---", C)
-            Console.log("edit | anim | plugin.list | plugin.run X | plugin.reload", W)
+            Console.log("edit | anim | tileset.list | plugin.list | plugin.run X | plugin.reload", W)
             Console.log("zoom.set N | zoom.temp N | zoom.temp clear | theme.X", W)
             Console.log("audio.list | audio.sfx X | audio.music X | audio.stop | audio.vol bus val", W)
             return
         end
 
         Console.log("--- CONSOLE COMMANDS (help.maps | help.state | help.stats | help.tools) ---", C)
-        Console.log("Tools:   edit | anim | debug (F3) | theme.<name> | clear", W)
+        Console.log("Tools:   edit | anim | debug (F3) | tileset.list | theme.<name> | clear", W)
         Console.log("Plugins: plugin.list | plugin.run <id> | plugin.reload | <id>", W)
         Console.log("Maps:    listmaps | newmap.X | loadmap.X | save | save.X | resize.N", W)
         Console.log("State:   flag.list | flag.set X val | savegame [slot] | loadgame [slot]", W)
-        Console.log("Player:  charc | hp.N | spd.N | tp.gx.gy | entity.list", W)
+        Console.log("Player:  charc | hp.N | spd.N | z.N | tp.gx.gy[.z] | entity.list", W)
         Console.log("Camera:  zoom.set 0..6 | zoom.temp 0..6 | zoom.temp clear", W)
-        Console.log("Inspect: token.inspect X | composite.inspect X | history", M)
+        Console.log("Inspect: token.inspect X | composite.inspect X | neofetch | history", M)
     end
+end
+
+local ZERO_ARG_CMDS = {
+    edit = true, save = true, clear = true, help = true, debug = true,
+    charc = true, neofetch = true, anim = true, listmaps = true,
+    savegame = true, loadgame = true, listsaves = true, history = true,
+    ["entity.list"] = true, ["flag.list"] = true, ["tileset.list"] = true,
+    ["plugin.list"] = true, ["plugin.reload"] = true,
+    ["audio.list"] = true, ["audio.stop"] = true,
+}
+
+local function rewriteCommand(line)
+    if ZERO_ARG_CMDS[line] then
+        return line .. "()"
+    end
+    local PluginLoader = require('engine.core.plugin_loader')
+    if PluginLoader.plugins[line] then
+        return string.format("plugin.run(%q)", line)
+    end
+
+    local acmd, a1, a2 = line:match("^audio%.([a-z]+) ([^ ]+) *(.*)$")
+    if acmd == "sfx" or acmd == "music" then
+        return string.format("audio.%s(%q)", acmd, a1)
+    elseif acmd == "vol" and a2 ~= "" then
+        return string.format("audio.vol(%q, %s)", a1, a2)
+    end
+
+    local htopic = line:match("^help%.([a-z]+)$")
+    if htopic then return string.format("help(%q)", htopic) end
+
+    local zcmd, zarg = line:match("^zoom%.([a-z]+) ([^ ]+)$")
+    if zcmd == "set" then
+        return "zoom.set(" .. zarg .. ")"
+    elseif zcmd == "temp" then
+        return (zarg == "clear") and "zoom.temp('clear')" or ("zoom.temp(" .. zarg .. ")")
+    end
+
+    local tgx, tgy, tgz = line:match("^tp%.([%-]?%d+)%.([%-]?%d+)%.([%-]?%d+)$")
+    if tgx and tgy and tgz then
+        return string.format("tp(%s, %s, %s)", tgx, tgy, tgz)
+    end
+    tgx, tgy = line:match("^tp%.([%-]?%d+)%.([%-]?%d+)$")
+    if tgx and tgy then
+        return string.format("tp(%s, %s)", tgx, tgy)
+    end
+
+    local pcmd, parg1 = line:match("^plugin%.([a-z]+) ([^ ]+)$")
+    if pcmd == "run" or pcmd == "enable" or pcmd == "disable" then
+        return string.format("plugin.%s(%q)", pcmd, parg1)
+    end
+
+    local fcmd, farg1, farg2 = line:match("^flag%.([a-z]+) ([^ ]+) *(.*)$")
+    if fcmd == "get" then return string.format("flag.get(%q)", farg1)
+    elseif fcmd == "toggle" then return string.format("flag.toggle(%q)", farg1)
+    elseif fcmd == "set" then return string.format("flag.set(%q, %q)", farg1, farg2)
+    end
+
+    local tcmd, targ1 = line:match("^token%.([a-z]+) ([^ ]+) *(.*)$")
+    if tcmd == "inspect" then return string.format("token.inspect(%q)", targ1) end
+
+    local ccmd, carg1 = line:match("^composite%.([a-z]+) ([^ ]+) *(.*)$")
+    if ccmd == "inspect" then return string.format("composite.inspect(%q)", carg1) end
+
+    local cmd, arg = line:match("^([%a_]+)%.([%w_]+)$")
+    if cmd and arg then
+        if cmd == "load" or cmd == "loadmap" or cmd == "theme" or cmd == "save"
+           or cmd == "newmap" or cmd == "deletemap" or cmd == "savegame" or cmd == "loadgame" then
+            return string.format("%s(%q)", (cmd == "load" and "loadmap" or cmd), arg)
+        elseif tonumber(arg) then
+            return cmd .. "(" .. arg .. ")"
+        end
+    end
+
+    local c, a1, a2 = line:match("^([%a_]+)%.([%w_]+)%.([%w_]+)$")
+    if c == "duplicatemap" then
+        return string.format("duplicatemap(%q, %q)", a1, a2)
+    end
+
+    return line
 end
 
 function Console.execute(line, game)
@@ -559,90 +725,18 @@ function Console.execute(line, game)
             Console.env.char   = Registry.get(game.playerId, "CharacterStats")
         end
     end
+    Console.scrollOffset = 0
+    Console._acMatches = nil
+    Console._acIndex = 0
     Console.log("> " .. line, {0.6, 0.6, 0.6})
     table.insert(Console.history, line)
     Console.historyIndex = 0
-    
-    local rewritten = line
-    if line == "edit" then rewritten = "edit()"
-    elseif line == "save" then rewritten = "save()"
-    elseif line == "clear" then rewritten = "clear()"
-    elseif line == "help" then rewritten = "help()"
-    elseif line == "debug" then rewritten = "debug()"
-    elseif line == "charc" then rewritten = "charc()"
-    elseif line == "anim" then rewritten = "anim()"
-    elseif line == "listmaps" then rewritten = "listmaps()"
-    elseif line == "savegame" then rewritten = "savegame()"
-    elseif line == "loadgame" then rewritten = "loadgame()"
-    elseif line == "listsaves" then rewritten = "listsaves()"
-    elseif line == "entity.list" then rewritten = "entity.list()"
-    elseif line == "flag.list" then rewritten = "flag.list()"
-    elseif line == "plugin.list" then rewritten = "plugin.list()"
-    elseif line == "plugin.reload" then rewritten = "plugin.reload()"
-    elseif line == "audio.list" then rewritten = "audio.list()"
-    elseif line == "audio.stop" then rewritten = "audio.stop()"
-    elseif require('engine.core.plugin_loader').plugins[line] then
-        rewritten = "plugin.run('" .. line .. "')"
-    else
-        local acmd, a1, a2 = line:match("^audio%.([a-z]+) ([^ ]+) *(.*)$")
-        if acmd == "sfx" or acmd == "music" then
-            rewritten = "audio." .. acmd .. "('" .. a1 .. "')"
-        elseif acmd == "vol" and a2 ~= "" then
-            rewritten = "audio.vol('" .. a1 .. "', " .. a2 .. ")"
-        end
-        local htopic = line:match("^help%.([a-z]+)$")
-        if htopic then
-            rewritten = "help('" .. htopic .. "')"
-        end
-        local zcmd, zarg = line:match("^zoom%.([a-z]+) ([^ ]+)$")
-        if zcmd == "set" then
-            rewritten = "zoom.set(" .. zarg .. ")"
-        elseif zcmd == "temp" then
-            rewritten = (zarg == "clear") and "zoom.temp('clear')" or ("zoom.temp(" .. zarg .. ")")
-        end
-        local tgx, tgy = line:match("^tp%.([%-]?%d+)%.([%-]?%d+)$")
-        if tgx and tgy then
-            rewritten = "tp(" .. tgx .. ", " .. tgy .. ")"
-        end
-        local pcmd, parg1 = line:match("^plugin%.([a-z]+) ([^ ]+)$")
-        if pcmd == "run" or pcmd == "enable" or pcmd == "disable" then
-            rewritten = "plugin." .. pcmd .. "('" .. parg1 .. "')"
-        end
-        local fcmd, farg1, farg2 = line:match("^flag%.([a-z]+) ([^ ]+) *(.*)$")
-        if fcmd == "get" then rewritten = "flag.get('" .. farg1 .. "')"
-        elseif fcmd == "toggle" then rewritten = "flag.toggle('" .. farg1 .. "')"
-        elseif fcmd == "set" then rewritten = "flag.set('" .. farg1 .. "', '" .. farg2 .. "')"
-        end
-        
-        local tcmd, targ1 = line:match("^token%.([a-z]+) ([^ ]+) *(.*)$")
-        if tcmd == "inspect" then rewritten = "token.inspect('" .. targ1 .. "')" end
-        
-        local ccmd, carg1 = line:match("^composite%.([a-z]+) ([^ ]+) *(.*)$")
-        if ccmd == "inspect" then rewritten = "composite.inspect('" .. carg1 .. "')" end
-        
-        if rewritten == line then
-            local cmd, arg = line:match("^([%a_]+)%.([%w_]+)$")
-        if cmd and arg then
-            -- Fix #24: accept both 'load' and 'loadmap' from the user
-            if cmd == "load" or cmd == "loadmap" or cmd == "theme" or cmd == "save" or cmd == "newmap" or cmd == "deletemap" or cmd == "savegame" or cmd == "loadgame" then
-                rewritten = (cmd == "load" and "loadmap" or cmd) .. "('" .. arg .. "')"
-            elseif tonumber(arg) then
-                rewritten = cmd .. "(" .. arg .. ")"
-            else
-                local c, a1, a2 = line:match("^([%a_]+)%.([%w_]+)%.([%w_]+)$")
-                if c == "duplicatemap" then
-                    rewritten = "duplicatemap('" .. a1 .. "', '" .. a2 .. "')"
-                end
-            end
-        end
-        end
-    end
-    
-    -- Fix #23: setupGlobals is called once in Game:load(). No need to call it here.
-    
-    local func, err = loadstring(rewritten)
+
+    local rewritten = rewriteCommand(line)
+    local loader = loadstring or load
+    local func, err = loader(rewritten)
     if not func then
-        local funcExpr, _ = loadstring("return " .. line)
+        local funcExpr, _ = loader("return " .. line)
         if funcExpr then
             func = funcExpr
         else
@@ -650,13 +744,13 @@ function Console.execute(line, game)
             return
         end
     end
-    
-    setfenv(func, Console.env)
-    
+
+    if setfenv then setfenv(func, Console.env) end
+
     local success, result = pcall(func)
     if success then
         if result ~= nil then
-            Console.log("= " .. tostring(result), {0.5, 1, 0.5})
+            Console.log("= " .. formatValue(result, 0), {0.5, 1, 0.5})
         end
     else
         Console.log("Runtime Error: " .. tostring(result), {1, 0.2, 0.2})
@@ -679,29 +773,45 @@ function Console.update(dt)
 end
 
 function Console.textinput(t)
-    if t ~= "`" and t ~= "~" then Console.input = Console.input .. t end
+    if t ~= "`" and t ~= "~" then
+        Console.input = Console.input .. t
+        Console._acMatches = nil
+        Console._acIndex = 0
+    end
 end
 
 local function autocomplete()
+    if Console._acMatches and #Console._acMatches > 0 then
+        Console._acIndex = (Console._acIndex % #Console._acMatches) + 1
+        Console.input = Console._acMatches[Console._acIndex]
+        return
+    end
+
     local envKeys = {
         "anim", "audio.list", "audio.music ", "audio.sfx ", "audio.stop", "audio.vol ",
         "charc", "clear", "composite.inspect ", "debug", "deletemap.", "duplicatemap.",
         "edit", "entity.list", "flag.get ", "flag.list", "flag.set ", "flag.toggle ",
-        "help", "history", "hp.", "spd.", "atk.", "def.", "endr.", "int.",
-        "listmaps", "listsaves", "loadgame", "loadmap.", "newmap.",
+        "help", "help.maps", "help.state", "help.stats", "help.tools", "history",
+        "hp.", "spd.", "atk.", "def.", "endr.", "int.", "z.",
+        "listmaps", "listsaves", "loadgame", "loadmap.", "neofetch", "newmap.",
         "plugin.disable ", "plugin.enable ", "plugin.list", "plugin.reload", "plugin.run ",
-        "resize.", "save", "savegame", "theme.", "token.inspect ", "tp.",
+        "resize.", "save", "savegame", "theme.", "tileset.list", "token.inspect ", "tp.",
         "zoom.set ", "zoom.temp "
     }
     local PluginLoader = require('engine.core.plugin_loader')
     for _, id in ipairs(PluginLoader.order or {}) do
         table.insert(envKeys, id)
     end
+    local matches = {}
     for _, key in ipairs(envKeys) do
         if key:sub(1, #Console.input) == Console.input then
-            Console.input = key
-            return
+            table.insert(matches, key)
         end
+    end
+    if #matches > 0 then
+        Console._acMatches = matches
+        Console._acIndex = 1
+        Console.input = matches[1]
     end
 end
 
@@ -709,17 +819,23 @@ function Console.keypressed(key, game)
     if key == "return" or key == "kpenter" then
         Console.execute(Console.input, game)
         Console.input = ""
+        Console._acMatches = nil
+        Console._acIndex = 0
     elseif key == "tab" then
         autocomplete()
     elseif key == "backspace" then
         local byteoffset = utf8.offset(Console.input, -1)
         if byteoffset then Console.input = string.sub(Console.input, 1, byteoffset - 1) end
+        Console._acMatches = nil
+        Console._acIndex = 0
     elseif key == "up" then
+        Console._acMatches = nil
         if #Console.history > 0 and Console.historyIndex < #Console.history then
             Console.historyIndex = Console.historyIndex + 1
             Console.input = Console.history[#Console.history - Console.historyIndex + 1] or ""
         end
     elseif key == "down" then
+        Console._acMatches = nil
         if Console.historyIndex > 1 then
             Console.historyIndex = Console.historyIndex - 1
             Console.input = Console.history[#Console.history - Console.historyIndex + 1] or ""
@@ -732,9 +848,9 @@ end
 
 function Console.wheelmoved(x, y)
     if not Console.isOpen then return end
-    -- Fix #25: clamp scroll so it can never go negative or past the log end
+    local maxScroll = math.max(0, #Console.logs - 1)
     if y > 0 then
-        Console.scrollOffset = math.min(#Console.logs - 1, Console.scrollOffset + 1)
+        Console.scrollOffset = math.min(maxScroll, Console.scrollOffset + 1)
     elseif y < 0 then
         Console.scrollOffset = math.max(0, Console.scrollOffset - 1)
     end

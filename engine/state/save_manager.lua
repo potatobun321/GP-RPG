@@ -29,6 +29,7 @@ function SaveManager.save(slotName, game)
         playerData = {
             x     = t and t.x or 0,
             y     = t and t.y or 0,
+            z     = t and t.z or 0,
             hp    = h and h.current or 100,
             maxHp = h and h.max or 100,
         }
@@ -94,6 +95,7 @@ function SaveManager.load(slotName, game)
         if t then
             t.x = data.player.x or 0
             t.y = data.player.y or 0
+            t.z = data.player.z or 0
             Context.lastTeleportTile = {
                 x = math.floor((t.x + t.w / 2) / game.world.tileSize),
                 y = math.floor((t.y + t.h / 2) / game.world.tileSize),

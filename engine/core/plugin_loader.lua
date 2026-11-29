@@ -11,6 +11,8 @@ local PluginLoader = {
     savedState = {},    -- saved camera/entity state before entering a plugin
     tokens = {},        -- tokenName -> tokenDef (with optional execute fn)
     commands = {},      -- pluginId -> { cmdName -> fn }
+    systems = { pre_update = {}, update = {}, draw = {}, ui = {}, debug_world = {}, debug_hud = {} },
+    _owners = { tokens = {}, composites = {}, tiles = {} },
 }
 
 local PLUGIN_DEFAULTS = {
@@ -97,10 +99,21 @@ local function registerPlugin(plugin)
         table.insert(PluginLoader.order, id)
     end
 
+    local function warnCollision(kind, key, ownerId)
+        local prev = PluginLoader._owners[kind] and PluginLoader._owners[kind][key]
+        if prev and prev ~= ownerId then
+            print(string.format("PluginLoader warning: %s '%s' from '%s' overwrites '%s'", kind, tostring(key), tostring(ownerId), tostring(prev)))
+        end
+        if PluginLoader._owners[kind] then
+            PluginLoader._owners[kind][key] = ownerId
+        end
+    end
+
     -- Register tokens into PluginLoader + active PresetLoader
     local PresetLoader = require('engine.core.preset_loader')
     if plugin.tokens then
         for tName, tDef in pairs(plugin.tokens) do
+            warnCollision("tokens", tName, id)
             PluginLoader.tokens[tName] = tDef
             if PresetLoader.activePreset and PresetLoader.activePreset.Tokens then
                 PresetLoader.activePreset.Tokens[tName] = tDef
@@ -111,6 +124,7 @@ local function registerPlugin(plugin)
     -- Register composites into active PresetLoader
     if plugin.composites then
         for cName, cDef in pairs(plugin.composites) do
+            warnCollision("composites", cName, id)
             PresetLoader.activeComposites[cName] = cDef
         end
     end
@@ -123,8 +137,23 @@ local function registerPlugin(plugin)
                 if not tDef.id and type(tId) == "string" then
                     tDef.id = tId
                 end
+                warnCollision("tiles", tDef.id, id)
                 Factory.registerTile(tDef)
             end
+        end
+    end
+
+    -- Validate plugin composites against combined token pool
+    if plugin.composites then
+        local Validator = require('engine.core.validator')
+        local pool = {}
+        if PresetLoader.activePreset and PresetLoader.activePreset.Tokens then
+            for k, v in pairs(PresetLoader.activePreset.Tokens) do pool[k] = v end
+        end
+        for k, v in pairs(PluginLoader.tokens) do pool[k] = v end
+        local ok, err = Validator.validatePlugin(plugin, pool)
+        if not ok then
+            print("PluginLoader validation warning: " .. tostring(err))
         end
     end
 
@@ -133,15 +162,44 @@ local function registerPlugin(plugin)
         PluginLoader.commands[id] = plugin.commands
     end
 
+    -- Register plugin ECS/UI systems by phase & priority
+    if plugin.systems then
+        for _, sys in ipairs(plugin.systems) do
+            if type(sys) == "table" and type(sys.fn) == "function" then
+                local phase = sys.phase or "update"
+                if PluginLoader.systems[phase] then
+                    table.insert(PluginLoader.systems[phase], {
+                        pluginId = id,
+                        priority = sys.priority or 50,
+                        order    = #PluginLoader.systems[phase] + 1,
+                        fn       = sys.fn,
+                    })
+                    table.sort(PluginLoader.systems[phase], function(a, b)
+                        if a.priority ~= b.priority then return a.priority < b.priority end
+                        return a.order < b.order
+                    end)
+                end
+            end
+        end
+    end
+
     return true
 end
 
-function PluginLoader.loadAll()
+function PluginLoader.loadAll(filterList)
     PluginLoader.plugins = {}
     PluginLoader.order = {}
     PluginLoader.enabled = {}
     PluginLoader.tokens = {}
     PluginLoader.commands = {}
+    PluginLoader.systems = { pre_update = {}, update = {}, draw = {}, ui = {}, debug_world = {}, debug_hud = {} }
+    PluginLoader._owners = { tokens = {}, composites = {}, tiles = {} }
+
+    local allowed = nil
+    if type(filterList) == "table" then
+        allowed = {}
+        for _, pid in ipairs(filterList) do allowed[pid] = true end
+    end
 
     local dir = "content/plugins"
     local info = love.filesystem.getInfo(dir)
@@ -170,7 +228,9 @@ function PluginLoader.loadAll()
         if chunk then
             local ok, plugin = pcall(chunk)
             if ok and type(plugin) == "table" and plugin.id then
-                discovered[plugin.id] = plugin
+                if not allowed or allowed[plugin.id] then
+                    discovered[plugin.id] = plugin
+                end
             else
                 print("PluginLoader error in " .. fullPath .. ": " .. tostring(plugin))
             end
@@ -300,6 +360,22 @@ function PluginLoader.disable(id)
     return true
 end
 
+function PluginLoader.runSystems(phase, ...)
+    local list = PluginLoader.systems[phase]
+    if not list or #list == 0 then return end
+    local ctx = PluginLoader.buildContext()
+    for _, entry in ipairs(list) do
+        if PluginLoader.enabled[entry.pluginId] then
+            if phase == "update" or phase == "pre_update" then
+                local dt = ...
+                entry.fn(dt, ctx)
+            else
+                entry.fn(ctx)
+            end
+        end
+    end
+end
+
 function PluginLoader.update(dt)
     local ctx = PluginLoader.buildContext()
     for _, id in ipairs(PluginLoader.order) do
@@ -325,9 +401,12 @@ function PluginLoader.keypressed(key)
     for _, id in ipairs(PluginLoader.order) do
         local plugin = PluginLoader.plugins[id]
         if PluginLoader.enabled[id] and plugin and plugin.onKeypressed then
-            plugin.onKeypressed(key, ctx)
+            if plugin.onKeypressed(key, ctx) then
+                return true
+            end
         end
     end
+    return false
 end
 
 function PluginLoader.mousepressed(x, y, button, istouch, presses)

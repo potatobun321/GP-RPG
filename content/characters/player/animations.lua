@@ -3,19 +3,20 @@
 
 return {
     spritesheet = "content/characters/player/spritesheet.png",
-    collider    = { ox=19, oy=25, w=10, h=23, baseW=48, baseH=48 },
-    radius      = { ox=24, oy=35, r=9, baseW=48, baseH=48 },
+    collider    = { ox=11, oy=11, w=7, h=17, baseW=32, baseH=32 },
+    radius      = { ox=13, oy=18, r=6, baseW=32, baseH=32 },
 
     animations = {
-        idle_up     = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,5", duration=0.1 },
-        walk_down   = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,1, 2,1, 3,1, 4,1", duration=0.1 },
-        walk_up     = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,5, 2,5, 3,5, 4,5", duration=0.1 },
-        walk_left   = { frameW=48, frameH=48, left=0, top=0, border=0, frames="4,2, 3,2, 2,2, 1,2", duration=0.1, flipH=true },
-        walk_right  = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,3, 2,3, 3,3, 4,3", duration=0.1 },
-        idle_down   = { frameW=48, frameH=48, left=0, top=0, border=0, frames="3,1", duration=0.1 },
-        idle_left   = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,2", duration=0.1, flipH=true },
-        default     = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,4, 3,4", duration=0.1 },
-        idle_right  = { frameW=48, frameH=48, left=0, top=0, border=0, frames="1,2", duration=0.1 },
-        hurt        = { frameW=64, frameH=64, left=0, top=0, border=0, frames="1,2, 2,2, 3,2, 4,2", duration=0.1 },
+        hurt        = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,7, 2,7, 3,7, 4,7", duration=0.1 },
+        default     = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,1, 2,1, 3,1, 4,1, 5,1, 6,1, 7,1, 8,1, 9,1, 10,1, 11,1, 12,1, 13,1", duration=0.14 },
+        idle_up     = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,1, 2,1, 3,1, 4,1, 5,1, 6,1", duration=0.2 },
+        walk_down   = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,2, 2,2, 3,2, 4,2, 5,2, 6,2, 7,2, 8,2", duration=0.2 },
+        attack      = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,3, 2,3, 3,3, 4,3, 5,3, 6,3, 7,3, 8,3, 9,3, 10,3", duration=0.1 },
+        walk_up     = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,2, 2,2, 3,2, 4,2, 5,2, 6,2, 7,2, 8,2", duration=0.2 },
+        walk_left   = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,2, 2,2, 3,2, 4,2, 5,2, 6,2, 7,2, 8,2", duration=0.2, flipH=true },
+        walk_right  = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,2, 2,2, 3,2, 4,2, 5,2, 6,2, 7,2, 8,2", duration=0.2 },
+        idle_down   = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,1, 2,1, 3,1, 4,1, 5,1, 6,1, 7,1, 8,1, 9,1, 10,1", duration=0.2 },
+        idle_left   = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,1, 2,1, 3,1, 4,1, 5,1, 6,1, 7,1, 8,1, 9,1, 10,1, 11,1, 12,1, 13,1", duration=0.1, flipH=true },
+        idle_right  = { frameW=32, frameH=32, left=0, top=0, border=0, frames="1,1, 2,1, 3,1, 4,1, 5,1, 6,1, 7,1, 8,1, 9,1, 10,1, 11,1, 12,1, 13,1", duration=0.1 },
     },
 }

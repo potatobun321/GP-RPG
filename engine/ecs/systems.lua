@@ -1,47 +1,19 @@
 -- ecs/systems.lua
 local Registry = require('engine.ecs.registry')
-local Context  = require('engine.core.context')
-local Input    = require('engine.core.input')
 local Theme    = require('engine.core.theme')
 
-local _Camera, _PluginLoader, _StoryManager, _Factory, _Console, _Audio
+local _Camera, _PluginLoader
 local function getCamera()       if not _Camera       then _Camera       = require('engine.core.camera') end; return _Camera end
 local function getPluginLoader() if not _PluginLoader then _PluginLoader = require('engine.core.plugin_loader') end; return _PluginLoader end
-local function getStoryManager() if not _StoryManager then _StoryManager = require('engine.narrative.story_manager') end; return _StoryManager end
-local function getFactory()      if not _Factory      then _Factory      = require('engine.core.factory') end; return _Factory end
-local function getConsole()      if not _Console      then _Console      = require('engine.core.console') end; return _Console end
-local function getAudio()        if not _Audio        then _Audio        = require('engine.core.audio') end; return _Audio end
 
 local SYS_QUERIES = {
-    PlayerInput = { sig = "Velocity|PlayerInput", req = {"Velocity", "PlayerInput"} },
     Movement    = { sig = "Transform|Velocity", req = {"Transform", "Velocity"} },
-    TileEffect  = { sig = "PlayerInput|Transform|Health", req = {"PlayerInput", "Transform", "Health"} },
     Animation   = { sig = "Animator", req = {"Animator"} },
     AnimControl = { sig = "Animator|Velocity", req = {"Animator", "Velocity"} },
     Render      = { sig = "Transform|Renderable", req = {"Transform", "Renderable"} },
-    UI          = { sig = "Health|PlayerInput", req = {"Health", "PlayerInput"} }
 }
 
 local Systems = {}
-
-function Systems.PlayerInputSystem(dt)
-    local players = Registry.queryCached(SYS_QUERIES.PlayerInput.sig, SYS_QUERIES.PlayerInput.req)
-    for _, id in ipairs(players) do
-        local vel = Registry.get(id, "Velocity")
-        vel.dx = Input.getAxis("a", "d")
-        vel.dy = Input.getAxis("w", "s")
-        if vel.dx ~= 0 and vel.dy ~= 0 then
-            local l = math.sqrt(vel.dx^2 + vel.dy^2)
-            vel.dx, vel.dy = vel.dx/l, vel.dy/l
-        end
-        -- Fix #8: use Input.isDown instead of direct love.keyboard.isDown
-        if Input.isDown("s") then     vel.facing = "down"
-        elseif Input.isDown("w") then vel.facing = "up"
-        elseif Input.isDown("a") then vel.facing = "left"
-        elseif Input.isDown("d") then vel.facing = "right"
-        end
-    end
-end
 
 local SpatialHash = {}
 local SpatialCache = {}
@@ -154,7 +126,9 @@ function Systems.MovementSystem(dt, world)
         local gx = math.floor(cx / world.tileSize)
         local gy = math.floor(cy / world.tileSize)
 
-        local tileData   = world:getTileData(gx, gy)
+        local tileData = world.getEffectiveTileAtPixel
+            and world:getEffectiveTileAtPixel(cx, cy, trans.z or 0)
+            or  world:getTileData(gx, gy)
         local speedMod = 1.0
         if tileData and tileData.flags and tileData.flags.speedMod then
             speedMod = tileData.flags.speedMod
@@ -201,57 +175,6 @@ function Systems.MovementSystem(dt, world)
             end
             
             if stepX == 0 and stepY == 0 then break end
-        end
-    end
-end
-
-function Systems.TileEffectSystem(dt, world)
-    local players = Registry.queryCached(SYS_QUERIES.TileEffect.sig, SYS_QUERIES.TileEffect.req)
-    for _, id in ipairs(players) do
-        local trans  = Registry.get(id, "Transform")
-        local health = Registry.get(id, "Health")
-
-        if health.immunityTimer > 0 then
-            health.immunityTimer = health.immunityTimer - dt
-        end
-
-        local gx = math.floor((trans.x + trans.w/2) / world.tileSize)
-        local gy = math.floor((trans.y + trans.h/2) / world.tileSize)
-
-        if Context.lastTeleportTile and (Context.lastTeleportTile.x ~= gx or Context.lastTeleportTile.y ~= gy) then
-            Context.lastTeleportTile = nil
-        end
-
-        local tileData = world:getTileData(gx, gy)
-        if tileData and tileData.flags then
-            if tileData.flags.footstepSound then
-                local vel = Registry.get(id, "Velocity")
-                if vel and (vel.dx ~= 0 or vel.dy ~= 0) then
-                    vel._stepTimer = (vel._stepTimer or 0) - dt
-                    if vel._stepTimer <= 0 then
-                        getAudio().playSFX(tileData.flags.footstepSound, { jitter = 0.08 })
-                        vel._stepTimer = 0.28
-                    end
-                end
-            end
-            if tileData.flags.healthAffect then
-                health.current = health.current + (tileData.flags.healthAffect * dt)
-                if health.current < 0   then health.current = 0          end
-                if health.current > health.max then health.current = health.max end
-            end
-            if tileData.flags.healthAffectInstant and health.immunityTimer <= 0 then
-                health.current = health.current + tileData.flags.healthAffectInstant
-                health.immunityTimer = 1.0
-                if health.current < 0   then health.current = 0          end
-                if health.current > health.max then health.current = health.max end
-            end
-            if tileData.flags.isSceneTransition then
-                if not Context.lastTeleportTile then
-                    local Transition = require('engine.core.transition')
-                    Context.lastTeleportTile = {x = gx, y = gy}
-                    Transition.execute(tileData, gx, gy)  -- gx/gy needed for same-map link detection
-                end
-            end
         end
     end
 end
@@ -310,7 +233,6 @@ function Systems.AnimationControllerSystem()
     end
 end
 
-local tileBatches = {}
 local DEFAULT_COLOR = {1, 1, 1}
 
 local _renderOrder = {}
@@ -326,6 +248,8 @@ end
 function Systems.RenderSystem()
     local entities = Registry.queryCached(SYS_QUERIES.Render.sig, SYS_QUERIES.Render.req)
     local colors   = Theme.get()
+    local cam      = getCamera()
+    local s        = (cam and cam.scale and cam.scale > 0) and cam.scale or 1
 
     for i = 1, #entities do _renderOrder[i] = entities[i] end
     for i = #entities + 1, #_renderOrder do _renderOrder[i] = nil end
@@ -335,9 +259,19 @@ function Systems.RenderSystem()
     for _, id in ipairs(_renderOrder) do
         local r = Registry.get(id, "Renderable")
         if r.type == "character" then
-            local t    = Registry.get(id, "Transform")
-            local anim = Registry.get(id, "Animator")
-            local c    = colors[r.colorKey] or DEFAULT_COLOR
+            local t     = Registry.get(id, "Transform")
+            local anim  = Registry.get(id, "Animator")
+            local c     = colors[r.colorKey] or DEFAULT_COLOR
+            local z     = t.z or 0
+            local drawX = math.floor(t.x * s + 0.5) / s
+            local drawY = math.floor((t.y - z) * s + 0.5) / s
+
+            if z > 0 then
+                local shadowScale = math.max(0.35, 1 - z / 128)
+                local shadowAlpha = math.max(0.15, 0.45 - z / 256)
+                love.graphics.setColor(0, 0, 0, shadowAlpha)
+                love.graphics.ellipse("fill", drawX + t.w * 0.5, math.floor((t.y + t.h - 2) * s + 0.5) / s, (t.w * 0.4) * shadowScale, (t.h * 0.18) * shadowScale)
+            end
 
             if anim and anim.current and anim.animations[anim.current] and r.texture then
                 if not r.scaleX or not r.scaleY then
@@ -346,44 +280,19 @@ function Systems.RenderSystem()
                     r.scaleY = t.h / h
                 end
                 love.graphics.setColor(1, 1, 1, 1)
-                anim.animations[anim.current]:draw(r.texture, t.x, t.y, 0, r.scaleX, r.scaleY)
+                anim.animations[anim.current]:draw(r.texture, drawX, drawY, 0, r.scaleX, r.scaleY)
             elseif r.texture then
                 if not r.scaleX or not r.scaleY then
                     r.scaleX = t.w / r.texture:getWidth()
                     r.scaleY = t.h / r.texture:getHeight()
                 end
                 love.graphics.setColor(1, 1, 1, 1)
-                love.graphics.draw(r.texture, t.x, t.y, 0, r.scaleX, r.scaleY)
+                love.graphics.draw(r.texture, drawX, drawY, 0, r.scaleX, r.scaleY)
             else
                 love.graphics.setColor(c)
-                love.graphics.rectangle("fill", t.x, t.y, t.w, t.h)
+                love.graphics.rectangle("fill", drawX, drawY, t.w, t.h)
             end
         end
-    end
-end
-
-function Systems.UISystem()
-    local players = Registry.queryCached(SYS_QUERIES.UI.sig, SYS_QUERIES.UI.req)
-    for _, id in ipairs(players) do
-        local health = Registry.get(id, "Health")
-
-        -- Background
-        love.graphics.setColor(0, 0, 0, 0.7)
-        love.graphics.rectangle("fill", 18, 18, 204, 24)
-
-        -- Fill (colour-coded by HP%)
-        local hpPercent = health.current / health.max
-        if     hpPercent > 0.5  then love.graphics.setColor(0.2, 0.8, 0.2, 1)
-        elseif hpPercent > 0.25 then love.graphics.setColor(0.8, 0.8, 0.2, 1)
-        else                         love.graphics.setColor(0.8, 0.2, 0.2, 1)
-        end
-        love.graphics.rectangle("fill", 20, 20, 200 * hpPercent, 20)
-
-        -- Border
-        love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.rectangle("line", 20, 20, 200, 20)
-
-        love.graphics.print("HP: " .. math.ceil(health.current) .. "/" .. health.max, 25, 46)
     end
 end
 
@@ -415,88 +324,76 @@ function Systems.HoverSystem(dt)
     end
 end
 
+local _PresetLoader
+local function getPresetLoader() if not _PresetLoader then _PresetLoader = require('engine.core.preset_loader') end; return _PresetLoader end
+
+local function resolveTokenDef(name)
+    local PluginLoader = getPluginLoader()
+    if PluginLoader.tokens and PluginLoader.tokens[name] then
+        return PluginLoader.tokens[name]
+    end
+    local PresetLoader = getPresetLoader()
+    if PresetLoader.activePreset and PresetLoader.activePreset.Tokens then
+        return PresetLoader.activePreset.Tokens[name]
+    end
+    return nil
+end
+
+local function parseTokenEntry(entry)
+    if type(entry) == "table" then
+        local name = entry.token or entry[1]
+        local args = {}
+        for k, v in pairs(entry) do
+            if k ~= "token" then
+                if type(k) == "number" and not entry.token then
+                    if k > 1 then args[k - 1] = v end
+                else
+                    args[k] = v
+                end
+            end
+        end
+        if args[1] ~= nil and args.arg == nil then
+            args.arg = args[1]
+        end
+        return name, args
+    elseif type(entry) == "string" then
+        if resolveTokenDef(entry) then
+            return entry, nil
+        end
+        local prefix, suffix = entry:match("^([^_]+)_(.+)$")
+        if prefix and resolveTokenDef(prefix) then
+            return prefix, { suffix, arg = suffix }
+        end
+        return entry, nil
+    end
+    return nil, nil
+end
+
 function Systems.TokenSystem(dt)
     local qEntities = Registry.queryCached("TokenQueue", {"TokenQueue"})
     for _, id in ipairs(qEntities) do
         local q = Registry.get(id, "TokenQueue")
         local rx = Registry.get(id, "Reactions")
-        local i = 1
-        while i <= #q do
-            local token = q[i]
-            
-            if rx and rx[token] then
-                -- Push reactions to the end of the queue
-                for _, reaction in ipairs(rx[token]) do
+        while q and #q > 0 do
+            local entry = table.remove(q, 1)
+            local tokenName, args = parseTokenEntry(entry)
+
+            if tokenName and rx and rx[tokenName] then
+                for _, reaction in ipairs(rx[tokenName]) do
                     table.insert(q, reaction)
                 end
-                table.remove(q, i)
-            elseif token == "PlayLoveInk" then
-                local attrs = Registry.get(id, "Attributes")
-                if attrs and attrs.story_id then
-                    getStoryManager().startStory(attrs.story_id)
-                end
-                table.remove(q, i)
-            elseif token == "PlaySound" then
-                local attrs = Registry.get(id, "Attributes")
-                if attrs and attrs.sound_id then
-                    getAudio().playSFX(attrs.sound_id)
-                end
-                table.remove(q, i)
-            elseif string.sub(token, 1, 10) == "PlaySound_" then
-                getAudio().playSFX(string.sub(token, 11))
-                table.remove(q, i)
-            elseif string.sub(token, 1, 17) == "ReplaceComposite_" then
-                local newComp = string.sub(token, 18)
-                getConsole().log("Mutating entity " .. id .. " -> " .. newComp, {0.8, 0.2, 0.8})
-                getFactory().applyComposite(id, newComp)
-                break -- break loop because queue is wiped
-            else
-                local PluginLoader = getPluginLoader()
-                local pToken = PluginLoader.tokens[token]
-                if pToken and pToken.execute then
-                    pToken.execute(id, PluginLoader.buildContext())
-                end
-                table.remove(q, i)
-            end
-        end
-    end
-end
-
-function Systems.InteractionSystem(playerId, world)
-    if not playerId or not world then return false end
-    local trans = Registry.get(playerId, "Transform")
-    if not trans then return false end
-
-    local gx = math.floor((trans.x + trans.w / 2) / world.tileSize)
-    local gy = math.floor((trans.y + trans.h / 2) / world.tileSize)
-    local Console = require('engine.core.console')
-
-    for id, _ in pairs(Registry.entities) do
-        if id ~= playerId then
-            local etrans = Registry.get(id, "Transform")
-            local eflags = Registry.get(id, "Flags")
-            if etrans and eflags and eflags.is_interactable then
-                local egx = math.floor((etrans.x + etrans.w / 2) / world.tileSize)
-                local egy = math.floor((etrans.y + etrans.h / 2) / world.tileSize)
-                if math.abs(gx - egx) <= 1 and math.abs(gy - egy) <= 1 then
-                    local q = Registry.get(id, "TokenQueue")
-                    if q then
-                        table.insert(q, "TriggerOnInteract")
-                        Console.log("Emitted TriggerOnInteract to entity " .. id)
-                        return true
+            elseif tokenName then
+                local tokenDef = resolveTokenDef(tokenName)
+                if tokenDef and tokenDef.execute then
+                    tokenDef.execute(id, getPluginLoader().buildContext(), args)
+                    -- Stop processing if execute mutated/replaced the entity's TokenQueue
+                    if Registry.get(id, "TokenQueue") ~= q then
+                        break
                     end
                 end
             end
         end
     end
-
-    local tdata = world:getTileData(gx, gy)
-    if tdata and tdata.flags and tdata.flags.interactMessage then
-        local StoryManager = require('engine.narrative.story_manager')
-        StoryManager.startInteraction(tdata.flags.interactMessage)
-        return true
-    end
-    return false
 end
 
 function Systems.ClickInteractionSystem(wx, wy)

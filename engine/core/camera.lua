@@ -2,6 +2,7 @@
 -- Responsibility: Handles view translation, zooming profiles, and bounds clamping.
 
 local Context = require('engine.core.context')
+local Input   = require('engine.core.input')
 
 local Camera = {}
 
@@ -136,6 +137,10 @@ function Camera.clearFit()
     State.fitSize = nil
 end
 
+function Camera.setTempZoom(active)
+    State.profiles.gameplay.tempZoomActive = (active == true)
+end
+
 function Camera.setZoom(lvl, snap)
     State.profiles.gameplay.zoomLevel = lvl
     State.profiles.gameplay.targetZoomLevel = lvl
@@ -166,8 +171,9 @@ function Camera:update(dt, targetX, targetY, world)
 
     local p = State.profiles[State.activeProfile]
 
+    local dtClamped = math.min(dt or 0, 0.1)
     if State.activeProfile == "editor" then
-        if love.keyboard.isDown("0") and world then
+        if Input.isActionDown("cam_fit") and world then
             local sw = love.graphics.getWidth()
             local sh = love.graphics.getHeight()
             local mw = world.width * world.tileSize
@@ -175,7 +181,7 @@ function Camera:update(dt, targetX, targetY, world)
             p.targetScale = math.min(sw / mw, sh / mh)
         end
         
-        p.scale = p.scale + (p.targetScale - p.scale) * 10 * dt
+        p.scale = p.scale + (p.targetScale - p.scale) * (1 - math.exp(-10 * dtClamped))
 
     elseif State.activeProfile == "gameplay" then
         if State.tween then
@@ -210,21 +216,21 @@ function Camera:update(dt, targetX, targetY, world)
             local sw, sh = love.graphics.getDimensions()
             targetScale = math.max(0.25, math.min((sw - State.fitSize.pad) / State.fitSize.w, (sh - State.fitSize.pad) / State.fitSize.h))
         end
-        p.scale = p.scale + (targetScale - p.scale) * 10 * dt
+        p.scale = p.scale + (targetScale - p.scale) * (1 - math.exp(-10 * dtClamped))
 
         -- Movement Logic
         if p._isFreeCam then
             local camSpeed = 400 / p.scale
-            if love.keyboard.isDown("left") then p.x = p.x - camSpeed * dt end
-            if love.keyboard.isDown("right") then p.x = p.x + camSpeed * dt end
-            if love.keyboard.isDown("up") then p.y = p.y - camSpeed * dt end
-            if love.keyboard.isDown("down") then p.y = p.y + camSpeed * dt end
+            p.x = p.x + Input.getActionAxis("cam_left", "cam_right") * camSpeed * dtClamped
+            p.y = p.y + Input.getActionAxis("cam_up", "cam_down") * camSpeed * dtClamped
         elseif State.lockTarget then
-            p.x = p.x + (State.lockTarget.x - p.x) * 8 * dt
-            p.y = p.y + (State.lockTarget.y - p.y) * 8 * dt
+            local k = 1 - math.exp(-8 * dtClamped)
+            p.x = p.x + (State.lockTarget.x - p.x) * k
+            p.y = p.y + (State.lockTarget.y - p.y) * k
         else
-            p.x = p.x + (targetX - p.x) * 5 * dt
-            p.y = p.y + (targetY - p.y) * 5 * dt
+            local k = 1 - math.exp(-8 * dtClamped)
+            p.x = p.x + (targetX - p.x) * k
+            p.y = p.y + (targetY - p.y) * k
         end
 
         -- Bounds Logic
@@ -264,9 +270,14 @@ end
 
 function Camera:attach()
     love.graphics.push()
-    love.graphics.translate(love.graphics.getWidth() / 2, love.graphics.getHeight() / 2)
-    love.graphics.scale(self.scale)
-    love.graphics.translate(-self.x, -self.y)
+    local hw = math.floor(love.graphics.getWidth() / 2)
+    local hh = math.floor(love.graphics.getHeight() / 2)
+    local s  = self.scale > 0 and self.scale or 1
+    local sx = math.floor(self.x * s + 0.5) / s
+    local sy = math.floor(self.y * s + 0.5) / s
+    love.graphics.translate(hw, hh)
+    love.graphics.scale(s)
+    love.graphics.translate(-sx, -sy)
 end
 
 function Camera:detach()

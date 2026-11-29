@@ -21,10 +21,35 @@ local function getFlagDefaults()
     return _flagTableCache
 end
 
+local function buildTileQuad(texture, quadSpec)
+    if not texture or type(quadSpec) ~= "table" then return nil, nil, nil end
+    local iw, ih = texture:getDimensions()
+    local qx, qy, qw, qh
+    if quadSpec.x ~= nil and quadSpec.y ~= nil then
+        qx = quadSpec.x
+        qy = quadSpec.y
+        qw = quadSpec.w or 16
+        qh = quadSpec.h or 16
+    elseif quadSpec.col ~= nil and quadSpec.row ~= nil then
+        qw = quadSpec.w or quadSpec.tileW or 16
+        qh = quadSpec.h or quadSpec.tileH or 16
+        local spacing = quadSpec.spacing or 0
+        local margin  = quadSpec.margin or 0
+        qx = margin + (quadSpec.col - 1) * (qw + spacing)
+        qy = margin + (quadSpec.row - 1) * (qh + spacing)
+    else
+        return nil, nil, nil
+    end
+    return love.graphics.newQuad(qx, qy, qw, qh, iw, ih), qw, qh
+end
+
 function Factory.registerTile(tileDef)
     if type(tileDef) ~= "table" or not tileDef.id then return false end
     if tileDef.texturePath then
         tileDef.texture = safeLoad(tileDef.texturePath)
+    end
+    if tileDef.texture and tileDef.quad then
+        tileDef._quad, tileDef._qw, tileDef._qh = buildTileQuad(tileDef.texture, tileDef.quad)
     end
     local flagTable = getFlagDefaults()
     tileDef.flags = tileDef.flags or {}
@@ -35,6 +60,48 @@ function Factory.registerTile(tileDef)
     end
     Factory.tiles[tileDef.id] = tileDef
     return true
+end
+
+function Factory.loadTileset(manifest)
+    if type(manifest) ~= "table" or type(manifest.tiles) ~= "table" then return 0 end
+    local count = 0
+    local tw = manifest.tileW or 16
+    local th = manifest.tileH or 16
+    local spacing = manifest.spacing or 0
+    local margin  = manifest.margin or 0
+
+    for tileId, entry in pairs(manifest.tiles) do
+        if type(entry) == "table" then
+            local def = {}
+            for k, v in pairs(entry) do
+                if k == "flags" and type(v) == "table" then
+                    local fcopy = {}
+                    for fk, fv in pairs(v) do fcopy[fk] = fv end
+                    def.flags = fcopy
+                else
+                    def[k] = v
+                end
+            end
+            def.id          = entry.id or tileId
+            def.name        = entry.name or def.id
+            def.tileset     = entry.tileset or manifest.id
+            def.texturePath = entry.texturePath or manifest.texturePath
+            if not def.quad and entry.col ~= nil and entry.row ~= nil then
+                def.quad = {
+                    col     = entry.col,
+                    row     = entry.row,
+                    w       = entry.w or tw,
+                    h       = entry.h or th,
+                    spacing = entry.spacing or spacing,
+                    margin  = entry.margin or margin,
+                }
+            end
+            if Factory.registerTile(def) then
+                count = count + 1
+            end
+        end
+    end
+    return count
 end
 
 function Factory.load()
@@ -48,6 +115,24 @@ function Factory.load()
             if chunk then
                 local tileDef = chunk()
                 Factory.registerTile(tileDef)
+            end
+        end
+    end
+
+    -- Dynamically load tileset manifests from content/tilesets
+    if love.filesystem.getInfo("content/tilesets") then
+        local tsFiles = love.filesystem.getDirectoryItems("content/tilesets")
+        table.sort(tsFiles)
+        for _, file in ipairs(tsFiles) do
+            if file:sub(-4) == ".lua" and file ~= "template.lua" then
+                local chunk = love.filesystem.load("content/tilesets/" .. file)
+                if chunk then
+                    local manifest = chunk()
+                    if type(manifest) == "table" then
+                        manifest.id = manifest.id or file:gsub("%.lua$", "")
+                        Factory.loadTileset(manifest)
+                    end
+                end
             end
         end
     end

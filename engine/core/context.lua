@@ -21,6 +21,9 @@ local Context = {
     -- Teleport guard (set by game event, cleared by TileEffectSystem)
     lastTeleportTile = nil, -- replaces _G.lastTeleportTile
 
+    -- Active boot pack manifest (loaded from content/pack.lua if present)
+    pack = nil,
+
     -- Editor reference (replaces _G.Editor)
     -- Set by editor.lua on first require, never written by anyone else.
     editor = nil,

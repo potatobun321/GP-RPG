@@ -12,12 +12,23 @@ function love.load()
     _G.Event = require('engine.core.event')  -- kept global: event bus used across all modules
 
     Factory.load()
-    
-    local PresetLoader = require('engine.core.preset_loader')
-    PresetLoader.load("CoreRPG_MVP")
+
+    local pack = nil
+    if love.filesystem.getInfo("content/pack.lua") then
+        local ok, loaded = pcall(love.filesystem.load("content/pack.lua"))
+        if ok and type(loaded) == "table" then
+            pack = loaded
+        end
+    end
+    Context.pack = pack
+
+    if not pack or pack.preset ~= false then
+        local PresetLoader = require('engine.core.preset_loader')
+        PresetLoader.load((pack and pack.preset) or "CoreRPG_MVP")
+    end
 
     local PluginLoader = require('engine.core.plugin_loader')
-    PluginLoader.loadAll()
+    PluginLoader.loadAll(pack and pack.plugins or nil)
 
     local AnimationManager = require('engine.core.animation')
     AnimationManager.verifyAll(Factory)
@@ -28,11 +39,16 @@ function love.load()
     Context.scene = SceneGame
     _G.game       = SceneGame   -- console REPL alias only
     Context.scene:load()
+
+    if pack and pack.enter then
+        PluginLoader.enter(pack.enter)
+    end
 end
 
 function love.quit()
     local s = Context.scene
-    if s and s.world and not s.world._isIsolated and s.currentMapName then
+    if s and s.world and not s.world._isIsolated and s.currentMapName
+       and Context.editor and Context.editor.hasUnsavedEdits then
         s.world:saveMap(s.currentMapName)
     end
     return false
