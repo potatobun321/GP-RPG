@@ -43,7 +43,7 @@ function Transition.findReturnTile(targetMap, currentMap, targetLinkId, excludeX
     if not mapData or not mapData.tiles then return nil, nil end
 
     for k, v in pairs(mapData.tiles) do
-        local t_id, t_flags, t_x, t_y, t_len
+        local t_id, t_flags, t_x, t_y, t_len, t_layer
 
         if type(k) == "number" then
             if type(v) == "table" then
@@ -51,20 +51,23 @@ function Transition.findReturnTile(targetMap, currentMap, targetLinkId, excludeX
                 t_flags = v.flags
                 t_x, t_y = v.x, v.y
                 t_len   = v.len or 1
+                t_layer = v.layer or 1
             end
         else
             if type(v) == "table" then
                 t_id    = v.id
                 t_flags = v.flags
+                t_layer = v.layer or 1
             else
                 t_id = v
+                t_layer = 1
             end
             local sx, sy = k:match("([^,]+),([^,]+)")
             t_x, t_y = tonumber(sx), tonumber(sy)
             t_len = 1
         end
 
-        if t_id == "scene" then
+        if t_id == "scene" and (t_layer or 1) <= 3 then
             local defaults    = Factory.getTile("scene").flags or {}
             local finalLinkId = (t_flags and t_flags.linkId) or defaults.linkId
             if finalLinkId == targetLinkId then

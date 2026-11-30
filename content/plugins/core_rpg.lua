@@ -200,6 +200,7 @@ return {
     name = "Core RPG",
     description = "Player movement input, tile effects, interactions, and HP HUD.",
     enabledByDefault = true,
+    keyPriority = 100,
 
     PlayerInputSystem = PlayerInputSystem,
     TileEffectSystem  = TileEffectSystem,

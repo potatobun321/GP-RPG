@@ -31,19 +31,56 @@ local function spawnDust(x, y, count)
     end
 end
 
-local function getFloorZ(world, t, currentZ)
+local function getFloorZ(world, t, currentZ, coll)
     if not world then return 0 end
     local ts = world.tileSize
-    local cx = t.x + t.w * 0.5
-    local cy = t.y + t.h * 0.5
-    local gx = math.floor(cx / ts)
-    local gy = math.floor(cy / ts)
-    local bestZ = 0
+    local px = t.x + (coll and coll.ox or 0)
+    local py = t.y + (coll and coll.oy or 0)
+    local pw = coll and coll.w or t.w
+    local ph = coll and coll.h or t.h
 
-    for l = 1, 3 do
-        local cell = world:getTileData(gx, gy, l)
-        if cell and cell.flags and cell.flags.z and cell.flags.z > bestZ and currentZ >= cell.flags.z - 4 then
-            bestZ = cell.flags.z
+    local minGx = math.floor(px / ts)
+    local maxGx = math.floor((px + pw - 0.01) / ts)
+    local minGy = math.floor(py / ts)
+    local maxGy = math.floor((py + ph - 0.01) / ts)
+    local subSize = world.subTileSize or 16
+    local subDiv  = world.subDiv or 1
+
+    local bestZ = 0
+    for gy = minGy, maxGy do
+        for gx = minGx, maxGx do
+            for l = 1, 3 do
+                local cell = world:getTileData(gx, gy, l)
+                if cell then
+                    if cell.flags then
+                        local topZ = (cell.flags.z or 0) + (cell.flags.height or 0)
+                        if topZ > bestZ and currentZ >= topZ - 1 then
+                            bestZ = topZ
+                        end
+                    end
+                    if cell.subTiles then
+                        local tileLeft, tileTop = gx * ts, gy * ts
+                        local minSx = math.max(0, math.floor((px - tileLeft) / subSize))
+                        local maxSx = math.min(subDiv - 1, math.floor((px + pw - 0.01 - tileLeft) / subSize))
+                        local minSy = math.max(0, math.floor((py - tileTop) / subSize))
+                        local maxSy = math.min(subDiv - 1, math.floor((py + ph - 0.01 - tileTop) / subSize))
+                        for sy = minSy, maxSy do
+                            local subRow = cell.subTiles[sy]
+                            if subRow then
+                                for sx = minSx, maxSx do
+                                    local sub = subRow[sx]
+                                    if sub and sub.flags then
+                                        local topZ = (sub.flags.z or 0) + (sub.flags.height or 0)
+                                        if topZ > bestZ and currentZ >= topZ - 1 then
+                                            bestZ = topZ
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
         end
     end
     return bestZ
@@ -123,13 +160,14 @@ return {
                 local t = ctx.registry.get(pid, "Transform")
                 if not t then return end
 
+                local coll = ctx.registry.get(pid, "Collider")
                 local z = t.z or 0
-                local floorZ = getFloorZ(ctx.world, t, z)
+                local floorZ = getFloorZ(ctx.world, t, z, coll)
 
                 if not state.grounded or z > floorZ then
                     state.vz = math.max(-MAX_FALL, state.vz - GRAVITY * dt)
                     z = z + state.vz * dt
-                    floorZ = getFloorZ(ctx.world, t, z)
+                    floorZ = getFloorZ(ctx.world, t, z, coll)
 
                     if z <= floorZ then
                         z = floorZ
@@ -185,6 +223,11 @@ return {
         buildParkourCourse(ctx)
     end,
 
+    onMapChange = function()
+        state.particles = {}
+        state.courseBuilt = false
+    end,
+
     onKeypressed = function(key, ctx)
         if ctx.Context and ctx.Context.editor and ctx.Context.editor.isActive then return end
         if key ~= "space" then return end
@@ -199,11 +242,11 @@ return {
             state.vz = JUMP_VEL
             state.grounded = false
             state.coyote = 0
-            spawnDust(t.x + t.w * 0.5, t.y + t.h - 2, 6)
+            spawnDust(t.x + t.w * 0.5, t.y - z + t.h - 2, 6)
         elseif state.canVault and isNearSolidWall(ctx.world, t, z) then
             state.vz = VAULT_VEL
             state.canVault = false
-            spawnDust(t.x + t.w * 0.5, t.y + t.h - 2, 8)
+            spawnDust(t.x + t.w * 0.5, t.y - z + t.h - 2, 8)
         end
     end,
 }

@@ -386,6 +386,16 @@ function PluginLoader.update(dt)
     end
 end
 
+function PluginLoader.notifyMapChange(mapName)
+    local ctx = PluginLoader.buildContext()
+    for _, id in ipairs(PluginLoader.order) do
+        local plugin = PluginLoader.plugins[id]
+        if PluginLoader.enabled[id] and plugin and plugin.onMapChange then
+            plugin.onMapChange(mapName, ctx)
+        end
+    end
+end
+
 function PluginLoader.draw()
     local ctx = PluginLoader.buildContext()
     for _, id in ipairs(PluginLoader.order) do
@@ -398,12 +408,19 @@ end
 
 function PluginLoader.keypressed(key)
     local ctx = PluginLoader.buildContext()
+    local ordered = {}
     for _, id in ipairs(PluginLoader.order) do
         local plugin = PluginLoader.plugins[id]
         if PluginLoader.enabled[id] and plugin and plugin.onKeypressed then
-            if plugin.onKeypressed(key, ctx) then
-                return true
-            end
+            table.insert(ordered, plugin)
+        end
+    end
+    table.sort(ordered, function(a, b)
+        return (a.keyPriority or 50) < (b.keyPriority or 50)
+    end)
+    for _, plugin in ipairs(ordered) do
+        if plugin.onKeypressed(key, ctx) then
+            return true
         end
     end
     return false

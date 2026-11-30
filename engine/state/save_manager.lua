@@ -77,6 +77,9 @@ function SaveManager.load(slotName, game)
 
     local targetMap = data.map or "map1"
     if targetMap ~= game.currentMapName then
+        Registry.clear()
+        game.playerId = nil
+        game.npcId = nil
         game.currentMapName = targetMap
         game.world:loadMap(targetMap)
         if game.world.mapZoomLevel then
@@ -84,6 +87,10 @@ function SaveManager.load(slotName, game)
             Camera.profiles.gameplay.targetZoomLevel = game.world.mapZoomLevel
         end
         Camera.customBounds = game.world.customBounds
+        local PluginLoader = require('engine.core.plugin_loader')
+        if PluginLoader.notifyMapChange then
+            PluginLoader.notifyMapChange(targetMap)
+        end
     end
 
     if game.spawnDefaultEntities then

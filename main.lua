@@ -67,7 +67,21 @@ function love.draw()
 end
 
 function love.keypressed(key)
-    if key == "escape" then love.event.quit() end
+    if key == "escape" then
+        local Console = require('engine.core.console')
+        if Console.isOpen then Console.toggle(); return end
+        local MenuEditor = require('tools.menu_editor.editor')
+        if MenuEditor.isActive then MenuEditor.isActive = false; return end
+        local CutsceneEditor = require('tools.directors_cut.editor')
+        if CutsceneEditor.isActive then CutsceneEditor.isActive = false; return end
+        local MenuRuntime = require('engine.ui.menu_runtime')
+        if MenuRuntime.isActive() then MenuRuntime.close(); return end
+        local Editor = require('tools.editor.editor')
+        if Editor.showPopup then Editor.showPopup = false; return end
+        if Editor.isActive then Editor.toggle(); return end
+        love.event.quit()
+        return
+    end
     if key == "f11" then
         love.window.setFullscreen(not love.window.getFullscreen(), "desktop")
         return

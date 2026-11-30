@@ -348,8 +348,15 @@ end
 local function isTileSolidForZ(tdata, ez)
     if not tdata or not tdata.flags then return false end
     local tz = tdata.flags.z or 0
+    local th = tdata.flags.height
     if tdata.flags.solid then
-        return ez <= tz
+        if th and th > 0 then
+            return ez < (tz + th)
+        end
+        if tz > 0 then
+            return ez < tz
+        end
+        return ez <= 0
     elseif tz > 0 and ez < tz then
         return true
     end
@@ -482,7 +489,7 @@ local function buildTileQuads(texture, animDef)
     return quads
 end
 
-local function addTileVisual(self, layerChunk, typeId, px, py, drawSize, gx, gy, maxSprites)
+local function addTileVisual(self, layerChunk, typeId, px, py, drawSize, gx, gy, maxSprites, isSub)
     local tpl = Factory.getTile(typeId)
     if tpl.texture and tpl.animation then
         local quads = buildTileQuads(tpl.texture, tpl.animation)
@@ -525,10 +532,11 @@ local function addTileVisual(self, layerChunk, typeId, px, py, drawSize, gx, gy,
         local spriteId = group.batch:add(quads[initIdx], px, py, 0, sx, sy)
         table.insert(group.entries, { id = spriteId, px = px, py = py, sx = sx, sy = sy, offset = offset })
     elseif tpl.texture then
-        local batch = layerChunk.tileBatches[tpl.texture]
+        local targetMap = (isSub and layerChunk.subTileBatches) or layerChunk.tileBatches
+        local batch = targetMap[tpl.texture]
         if not batch then
             batch = love.graphics.newSpriteBatch(tpl.texture, maxSprites, "static")
-            layerChunk.tileBatches[tpl.texture] = batch
+            targetMap[tpl.texture] = batch
         end
         if tpl._quad then
             local qw = tpl._qw or select(3, tpl._quad:getViewport())
@@ -581,7 +589,7 @@ local function rebuildChunk(self, cx, cy)
 
         if totalSprites > 0 then
             local maxSprites = math.max(CHUNK_SIZE * CHUNK_SIZE, totalSprites)
-            local layerChunk = { tileBatches = {}, animGroups = {}, untextured = {} }
+            local layerChunk = { tileBatches = {}, subTileBatches = {}, animGroups = {}, untextured = {} }
             chunk.layerData[l] = layerChunk
 
             for gy = startY, endY do
@@ -593,7 +601,7 @@ local function rebuildChunk(self, cx, cy)
                             local px = gx * self.tileSize
                             local py = gy * self.tileSize
                             if tdata.typeId then
-                                addTileVisual(self, layerChunk, tdata.typeId, px, py, self.tileSize, gx, gy, maxSprites)
+                                addTileVisual(self, layerChunk, tdata.typeId, px, py, self.tileSize, gx, gy, maxSprites, false)
                             end
                             if tdata.subTiles then
                                 for sy, subRow in pairs(tdata.subTiles) do
@@ -601,7 +609,7 @@ local function rebuildChunk(self, cx, cy)
                                         addTileVisual(
                                             self, layerChunk, sub.typeId,
                                             px + sx * subSize, py + sy * subSize,
-                                            subSize, gx, gy, maxSprites
+                                            subSize, gx, gy, maxSprites, true
                                         )
                                     end
                                 end
@@ -745,6 +753,12 @@ function Tilemap:draw(minLayer, maxLayer, layerAlphas)
                                 else
                                     love.graphics.setColor(c[1], c[2], c[3], (c[4] or 1) * alpha)
                                     love.graphics.rectangle("fill", t.px, t.py, sz, sz)
+                                end
+                            end
+                            if layerChunk.subTileBatches then
+                                love.graphics.setColor(1, 1, 1, alpha)
+                                for _, batch in pairs(layerChunk.subTileBatches) do
+                                    love.graphics.draw(batch, 0, 0)
                                 end
                             end
                         end

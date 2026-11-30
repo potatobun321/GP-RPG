@@ -78,20 +78,22 @@ function AnimationManager.load(entityType)
         return AnimationManager.cache[entityType]
     end
 
+    -- Prefer unified manifest (so manifest.spritesheet can override default path)
+    local manifestPath = "content.characters." .. entityType .. ".animations"
+    local ok, manifest = pcall(require, manifestPath)
+    local hasManifest = (ok and type(manifest) == "table" and manifest.animations ~= nil)
+
     -- Determine image path
-    local imgPath = "content/characters/" .. entityType .. "/spritesheet.png"
+    local imgPath = (hasManifest and manifest.spritesheet) or ("content/characters/" .. entityType .. "/spritesheet.png")
     local successImg, image = pcall(love.graphics.newImage, imgPath)
     if not successImg then
-        print("[AnimationManager] No spritesheet found for: " .. entityType)
+        print("[AnimationManager] No spritesheet found for: " .. entityType .. " (" .. tostring(imgPath) .. ")")
         return nil
     end
     image:setFilter("nearest", "nearest")
 
-    -- Prefer unified manifest
     local anims, collider, radius
-    local manifestPath = "content.characters." .. entityType .. ".animations"
-    local ok, manifest = pcall(require, manifestPath)
-    if ok and type(manifest) == "table" and manifest.animations then
+    if hasManifest then
         print("[AnimationManager] Loading from unified manifest: " .. entityType)
         anims    = loadFromManifest(manifest, image)
         collider = manifest.collider

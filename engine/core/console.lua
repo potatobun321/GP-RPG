@@ -189,6 +189,31 @@ function Console.setupGlobals(game)
             Console.log("Editor module not found", {1, 0, 0})
         end
     end
+    Console.env.menu_edit = function(menuId)
+        local MenuEditor = require('tools.menu_editor.editor')
+        MenuEditor.toggle(menuId)
+        Console.log("Toggled Menu Editor (" .. tostring(MenuEditor.menuId) .. ")", {0.5, 1, 0.5})
+        if Console.isOpen then Console.toggle() end
+    end
+    Console.env.cutscene_edit = function(name)
+        local CutsceneEditor = require('tools.directors_cut.editor')
+        CutsceneEditor.toggle(name)
+        Console.log("Toggled Cutscene Editor (" .. tostring(CutsceneEditor.name) .. ")", {0.5, 1, 0.5})
+        if Console.isOpen then Console.toggle() end
+    end
+    Console.env.menu = {
+        open = function(menuId)
+            local MenuRuntime = require('engine.ui.menu_runtime')
+            if MenuRuntime.open(menuId or "pause") then
+                if Console.isOpen then Console.toggle() end
+            else
+                Console.log("Menu not found: " .. tostring(menuId), {1, 0.3, 0.3})
+            end
+        end,
+        close = function()
+            require('engine.ui.menu_runtime').close()
+        end,
+    }
     Console.env.speed = function(s) Console.env.spd(s) end
     
     Console.env.theme = function(t)
@@ -637,6 +662,7 @@ end
 
 local ZERO_ARG_CMDS = {
     edit = true, save = true, clear = true, help = true, debug = true,
+    menu_edit = true, cutscene_edit = true,
     charc = true, neofetch = true, anim = true, listmaps = true,
     savegame = true, loadgame = true, listsaves = true, history = true,
     ["entity.list"] = true, ["flag.list"] = true, ["tileset.list"] = true,

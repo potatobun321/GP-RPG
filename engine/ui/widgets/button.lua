@@ -1,7 +1,8 @@
-local UI = require('engine.ui.core')
+local UI    = require('engine.ui.core')
 local Theme = require('engine.ui.theme')
+local Pack  = require('engine.ui.pack')
 
-return function(id, text, x, y, w, h)
+return function(id, text, x, y, w, h, opts)
     UI.registerHitbox(id, x, y, w, h)
     
     local clicked = false
@@ -9,7 +10,16 @@ return function(id, text, x, y, w, h)
         clicked = true
     end
     
-    UI.drawBox(id, x, y, w, h, Theme)
+    local skin = (opts and opts.skin)
+    if not skin then
+        if UI.active == id then skin = "btn_pressed"
+        elseif UI.hot == id then skin = "btn_hover"
+        else skin = "btn_normal" end
+    end
+
+    if not Pack.drawNineSlice(skin, x, y, w, h) then
+        UI.drawBox(id, x, y, w, h, Theme)
+    end
     
     love.graphics.setColor(Theme.colors.text)
     local font = Theme.font or love.graphics.getFont()

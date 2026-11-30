@@ -8,6 +8,7 @@ return {
     texturePath = "content/tiles/wall.png",
     flags = {
         solid = true,
+        height = 64,
         interactable = true,
         interactMessage = "A solid stone wall. It feels cold."
     }

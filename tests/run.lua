@@ -441,11 +441,21 @@ test("Tilemap:isSolidPixel checks upper layers and z height", function()
 
     map:setTile(1, 1, "bridge", { solid = true, z = 16 }, 3)
     truthy(map:isSolidPixel(32, 32, 16, 16, 0), "blocked by layer 3 bridge at z=0")
+    falsy(map:isSolidPixel(32, 32, 16, 16, 16), "walkable when standing on layer 3 bridge at z=16")
     falsy(map:isSolidPixel(32, 32, 16, 16, 20), "passes over layer 3 bridge at z=20")
 
     map:setTile(2, 2, "grass")
     map:setTile(2, 2, "wall", { solid = true, z = 0 }, 4)
     falsy(map:isSolidPixel(64, 64, 16, 16, 0), "layer 4 overhead never blocks ground movement")
+
+    map:setTile(3, 3, "grass")
+    map:setTile(3, 3, "wall", { solid = true, z = 0, height = 64 }, 2)
+    truthy(map:isSolidPixel(96, 96, 16, 16, 40), "height=64 wall blocks mid-jump at z=40")
+
+    map:setTile(4, 4, "grass")
+    map:setTile(4, 4, "fence", { solid = true, z = 0, height = 16 }, 2)
+    truthy(map:isSolidPixel(128, 128, 16, 16, 0), "height=16 fence blocks at z=0")
+    falsy(map:isSolidPixel(128, 128, 16, 16, 16), "height=16 fence is clear/walkable at z=16")
 end)
 
 test("Tilemap sparse sub-tiling clamps tileSize 16..128 and collides per sub-cell", function()
@@ -790,9 +800,9 @@ test("Console logs print(), formats tables, splits newlines, resets scroll, and 
 end)
 
 -- ─────────────────────────────────────────────────────────────────────────────
-print("\n=== Redstone Plugin & Tileset ===")
+print("\n=== Aether Circuitry Plugin & Tileset ===")
 -- ─────────────────────────────────────────────────────────────────────────────
-test("Redstone tileset manifest registers all 14 tiles and solid flags", function()
+test("Circuit tileset manifest registers all 14 tiles and solid/height flags", function()
     local prevFactory = package.loaded["engine.core.factory"]
     local prevAssets  = package.loaded["engine.core.assets"]
     local prevLoad    = love.filesystem and love.filesystem.load
@@ -808,12 +818,13 @@ test("Redstone tileset manifest registers all 14 tiles and solid flags", functio
     package.loaded["engine.core.factory"] = nil
 
     local RealFactory = require("engine.core.factory")
-    local manifest = dofile("content/tilesets/redstone.lua")
+    local manifest = dofile("content/tilesets/circuit.lua")
     local count = RealFactory.loadTileset(manifest)
-    eq(count, 14, "registered 14 redstone tiles")
-    truthy(RealFactory.getTile("rs_gate").flags.solid == true, "rs_gate is solid")
-    truthy(RealFactory.getTile("rs_gate_on").flags.solid == false, "rs_gate_on is non-solid")
-    truthy(RealFactory.getTile("rs_lamp").flags.solid == true, "rs_lamp is solid")
+    eq(count, 14, "registered 14 circuit tiles")
+    truthy(RealFactory.getTile("ac_barrier").flags.solid == true, "ac_barrier is solid")
+    truthy(RealFactory.getTile("ac_barrier").flags.height == 64, "ac_barrier has height 64")
+    truthy(RealFactory.getTile("ac_barrier_on").flags.solid == false, "ac_barrier_on is non-solid")
+    truthy(RealFactory.getTile("ac_beacon").flags.solid == true, "ac_beacon is solid")
 
     package.loaded["engine.core.factory"] = prevFactory
     package.loaded["engine.core.assets"]  = prevAssets
@@ -821,20 +832,16 @@ test("Redstone tileset manifest registers all 14 tiles and solid flags", functio
     if love.graphics then love.graphics.newQuad = prevNewQuad end
 end)
 
-test("Redstone 10Hz simulation propagates power, inverts torches, detects plates, and opens gates", function()
+test("Circuit 10Hz simulation supports full tiles AND 16x16 subTiles", function()
     local Registry = require("engine.ecs.registry")
-    local Redstone = require("content.plugins.redstone")
+    local Circuit  = require("content.plugins.circuit")
 
-    -- Reset plugin state
-    Redstone._state.accum = 0
-    Redstone._state.prevPower = {}
-    Redstone._state.nextPower = {}
-    Redstone._state.leverOn = {}
-    Redstone._state.nodes = {}
+    Circuit.onMapChange()
 
-    -- Minimal mock world
     local mockWorld = {
-        tileSize = 16,
+        tileSize = 32,
+        subTileSize = 16,
+        subDiv = 2,
         layers = { [1] = {} },
         getTileData = function(self, gx, gy, layer)
             local grid = self.layers[layer or 1]
@@ -844,41 +851,51 @@ test("Redstone 10Hz simulation propagates power, inverts torches, detects plates
             local l = layer or 1
             self.layers[l] = self.layers[l] or {}
             self.layers[l][gy] = self.layers[l][gy] or {}
-            self.layers[l][gy][gx] = { typeId = typeId }
+            self.layers[l][gy][gx] = self.layers[l][gy][gx] or {}
+            self.layers[l][gy][gx].typeId = typeId
+        end,
+        setSubTile = function(self, gx, gy, sx, sy, typeId, _, layer)
+            local l = layer or 1
+            self.layers[l] = self.layers[l] or {}
+            self.layers[l][gy] = self.layers[l][gy] or {}
+            self.layers[l][gy][gx] = self.layers[l][gy][gx] or {}
+            local cell = self.layers[l][gy][gx]
+            cell.subTiles = cell.subTiles or {}
+            cell.subTiles[sy] = cell.subTiles[sy] or {}
+            cell.subTiles[sy][sx] = { typeId = typeId }
         end,
     }
 
-    -- Circuit: lever(0,0) -> wire(1,0) -> gate(2,0); plus torch(5,5) inverter and plate(10,10)
-    mockWorld:setTile(0, 0, "rs_lever", nil, 1)
-    mockWorld:setTile(1, 0, "rs_wire",  nil, 1)
-    mockWorld:setTile(2, 0, "rs_gate",  nil, 1)
-    mockWorld:setTile(5, 5, "rs_torch", nil, 1)
-    mockWorld:setTile(10, 10, "rs_plate", nil, 1)
+    -- Sub-tile circuit inside (0,0) and (1,0): switch(0,0, sx=0,sy=0) -> conduit(0,0, sx=1,sy=0) -> barrier(1,0, sx=0,sy=0)
+    mockWorld:setSubTile(0, 0, 0, 0, "ac_switch",  nil, 1)
+    mockWorld:setSubTile(0, 0, 1, 0, "ac_conduit", nil, 1)
+    mockWorld:setSubTile(1, 0, 0, 0, "ac_barrier", nil, 1)
+    -- Plus crystal inverter at full tile (5,5) and pad at (10,10)
+    mockWorld:setTile(5, 5, "ac_inverter", nil, 1)
+    mockWorld:setTile(10, 10, "ac_pad", nil, 1)
 
-    -- Place an entity on the pressure plate (10,10)
     local eid = Registry.create()
-    Registry.add(eid, "Transform", { x = 10 * 16 + 2, y = 10 * 16 + 2, w = 12, h = 12 })
+    Registry.add(eid, "Transform", { x = 10 * 32 + 2, y = 10 * 32 + 2, w = 12, h = 12 })
 
-    -- Flip lever ON
-    truthy(Redstone._toggleLeverAt(mockWorld, 0, 0), "lever toggled on")
-    eq(mockWorld:getTileData(0, 0, 1).typeId, "rs_lever_on", "lever tile flipped to rs_lever_on")
+    -- Flip sub-tile switch ON
+    truthy(Circuit._toggleSwitchAt(mockWorld, 0, 0, 4, 4), "sub-tile switch toggled on")
+    eq(mockWorld:getTileData(0, 0, 1).subTiles[0][0].typeId, "ac_switch_on", "sub-tile flipped to ac_switch_on")
 
-    -- Tick 1: lever=15, torch(5,5)=15 (unpowered neighbors), plate(10,10)=15
-    Redstone._stepSimulation(mockWorld)
-    eq(Redstone._state.prevPower[0][0], 15, "lever emits 15")
-    eq(Redstone._state.prevPower[5][5], 15, "unpowered torch emits 15")
-    eq(Redstone._state.prevPower[10][10], 15, "occupied plate emits 15")
-    eq(mockWorld:getTileData(2, 0, 1).typeId, "rs_gate", "gate still closed on tick 1")
+    -- Tick 1: switch=15, inverter=15, pad=15
+    Circuit._stepSimulation(mockWorld)
+    eq(Circuit._state.prevPower[0][0], 15, "sub-tile switch emits 15")
+    eq(Circuit._state.prevPower[10][10], 15, "unpowered inverter emits 15")
+    eq(Circuit._state.prevPower[20][20], 15, "occupied pad emits 15")
+    eq(mockWorld:getTileData(1, 0, 1).subTiles[0][0].typeId, "ac_barrier", "sub-tile barrier still shut on tick 1")
 
-    -- Tick 2: wire(1,0) receives 14
-    Redstone._stepSimulation(mockWorld)
-    eq(Redstone._state.prevPower[0][1], 14, "wire decays to 14")
+    -- Tick 2: conduit(1,0) receives 14
+    Circuit._stepSimulation(mockWorld)
+    eq(Circuit._state.prevPower[0][1], 14, "sub-tile conduit decays to 14")
 
-    -- Tick 3: gate(2,0) receives power from wire(1,0) and opens
-    Redstone._stepSimulation(mockWorld)
-    eq(mockWorld:getTileData(2, 0, 1).typeId, "rs_gate_on", "gate opens on tick 3")
+    -- Tick 3: sub-tile barrier opens
+    Circuit._stepSimulation(mockWorld)
+    eq(mockWorld:getTileData(1, 0, 1).subTiles[0][0].typeId, "ac_barrier_on", "sub-tile barrier opens on tick 3")
 
-    -- Cleanup entity
     Registry.remove(eid)
 end)
 
@@ -940,6 +957,156 @@ test("DebugOverlay filterDt, Z-nudge, and click-to-inspect work cleanly", functi
     DebugOverlay.interactive = false
     Camera.screenToWorld = prevScreenToWorld
     Registry.remove(pid)
+end)
+
+-- ─────────────────────────────────────────────────────────────────────────────
+print("\n=== Engine Bugfix Regressions ===")
+-- ─────────────────────────────────────────────────────────────────────────────
+test("AnimationControllerSystem reaches 5th/6th fallback keys and MovementSystem respects z tolerance", function()
+    local Registry = require("engine.ecs.registry")
+    local Systems  = require("engine.ecs.systems")
+
+    -- 1. Fallback animation test (only 'default' present when idle)
+    local animCalled = nil
+    local aid = Registry.create()
+    Registry.add(aid, "Velocity", { dx = 0, dy = 0, facing = "down", baseSpeed = 100 })
+    Registry.add(aid, "Animator", {
+        current = nil,
+        animations = {
+            default = { gotoFrame = function(_, f) animCalled = f end, update = function() end },
+        },
+    })
+    Systems.AnimationControllerSystem()
+    eq(Registry.get(aid, "Animator").current, "default", "idle falls back to 6th arg 'default'")
+    eq(animCalled, 1, "gotoFrame(1) called on fallback")
+    Registry.remove(aid)
+
+    -- 2. Entity z-tolerance collision test
+    local mockWorld = {
+        tileSize = 16,
+        isSolidPixel = function() return false end,
+        getTileData  = function() return nil end,
+    }
+    local blocker = Registry.create()
+    Registry.add(blocker, "Transform", { x = 16, y = 0, z = 0, w = 16, h = 16 })
+    Registry.add(blocker, "Collider",  { ox = 0, oy = 0, w = 16, h = 16 })
+
+    local mover = Registry.create()
+    Registry.add(mover, "Transform", { x = 0, y = 0, z = 2, w = 16, h = 16 })
+    Registry.add(mover, "Collider",  { ox = 0, oy = 0, w = 16, h = 16 })
+    Registry.add(mover, "Velocity",  { dx = 1, dy = 0, baseSpeed = 100 })
+
+    Systems.MovementSystem(0.1, mockWorld)
+    eq(Registry.get(mover, "Transform").x, 0, "z=2 entity blocked by z=0 entity within tolerance")
+
+    Registry.get(mover, "Transform").z = 20
+    Systems.MovementSystem(0.1, mockWorld)
+    truthy(Registry.get(mover, "Transform").x > 0, "z=20 entity clears z=0 entity")
+
+    Registry.remove(blocker)
+    Registry.remove(mover)
+end)
+
+test("Circuit onMapChange clears state and Transition ignores Layer 4 scene tiles", function()
+    local Circuit = require("content.plugins.circuit")
+    Circuit._state.switchOn[1] = { [1] = true }
+    Circuit._state.prevPower[1] = { [1] = 15 }
+    Circuit.onMapChange("map2")
+    eq(next(Circuit._state.switchOn), nil, "onMapChange clears switchOn")
+    eq(next(Circuit._state.prevPower), nil, "onMapChange clears prevPower")
+
+    local prevAssets = package.loaded["engine.core.assets"]
+    local prevFactory = package.loaded["engine.core.factory"]
+    package.loaded["engine.core.assets"] = {
+        getMapData = function()
+            return {
+                tiles = {
+                    { id = "scene", x = 3, y = 4, layer = 4, flags = { linkId = "A" } },
+                    { id = "scene", x = 7, y = 8, layer = 2, flags = { linkId = "A" } },
+                }
+            }
+        end
+    }
+    package.loaded["engine.core.factory"] = {
+        getTile = function() return { flags = { linkId = "A" } } end
+    }
+    package.loaded["engine.core.transition"] = nil
+    local Transition = require("engine.core.transition")
+    local rx, ry = Transition.findReturnTile("other_map", "map1", "A")
+    eq(rx, 7, "ignores layer 4 and finds layer 2 scene tile x")
+    eq(ry, 8, "ignores layer 4 and finds layer 2 scene tile y")
+
+    package.loaded["engine.core.assets"] = prevAssets
+    package.loaded["engine.core.factory"] = prevFactory
+end)
+
+test("PluginLoader.keypressed respects keyPriority so redstone toggles levers before grass prompt", function()
+    local PluginLoader = require("engine.core.plugin_loader")
+    local coreCalled = false
+    local rsCalled = false
+
+    local prevPlugins, prevOrder, prevEnabled = PluginLoader.plugins, PluginLoader.order, PluginLoader.enabled
+    PluginLoader.plugins = {
+        core_rpg = { keyPriority = 100, onKeypressed = function() coreCalled = true; return true end },
+        redstone = { onKeypressed = function() rsCalled = true; return true end },
+    }
+    PluginLoader.order   = { "core_rpg", "redstone" }
+    PluginLoader.enabled = { core_rpg = true, redstone = true }
+
+    truthy(PluginLoader.keypressed("e"), "keypressed returns true")
+    truthy(rsCalled, "redstone (priority 50) runs before core_rpg (priority 100)")
+    falsy(coreCalled, "core_rpg grass prompt is not triggered when redstone consumes E")
+
+    PluginLoader.plugins, PluginLoader.order, PluginLoader.enabled = prevPlugins, prevOrder, prevEnabled
+end)
+
+-- ─────────────────────────────────────────────────────────────────────────────
+print("\n=== UI Pack, MenuRuntime & CutsceneEditor ===")
+-- ─────────────────────────────────────────────────────────────────────────────
+test("UI Pack loads content/ui/pack.lua with 9-slice and icon quads", function()
+    local prevAssets = package.loaded["engine.core.assets"]
+    local prevNewQuad = love.graphics and love.graphics.newQuad
+    love.graphics = love.graphics or {}
+    love.graphics.newQuad = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end
+    package.loaded["engine.core.assets"] = {
+        getImage = function() return { getDimensions = function() return 128, 64 end } end,
+    }
+    package.loaded["engine.ui.pack"] = nil
+    local Pack = require("engine.ui.pack")
+    truthy(Pack.load("content/ui/pack.lua"), "loads content/ui/pack.lua")
+    truthy(Pack.has("panel_dark"), "has 9-slice panel_dark")
+    truthy(Pack.has("btn_normal"), "has 9-slice btn_normal")
+    truthy(Pack.has("icon_play"), "has icon_play")
+    eq(#Pack.elements.panel_dark._quads, 3, "panel_dark builds 3x3 9-slice quads")
+
+    package.loaded["engine.core.assets"] = prevAssets
+    if love.graphics then love.graphics.newQuad = prevNewQuad end
+end)
+
+test("MenuRuntime loads title/pause JSON menus and dispatches resume/open_menu", function()
+    local MenuRuntime = require("engine.ui.menu_runtime")
+    truthy(MenuRuntime.open("title"), "opens title.json")
+    eq(MenuRuntime.activeId, "title", "activeId is title")
+    truthy(#MenuRuntime.activeMenu.widgets >= 4, "title menu has widgets")
+    truthy(MenuRuntime.dispatchAction("open_menu:pause"), "switches to pause.json")
+    eq(MenuRuntime.activeId, "pause", "activeId is pause")
+    truthy(MenuRuntime.dispatchAction("resume"), "resume closes active menu")
+    falsy(MenuRuntime.isActive(), "menu closed after resume")
+end)
+
+test("CutsceneEditor saves and loads JSON cutscene steps cleanly", function()
+    local CutsceneEditor = require("tools.directors_cut.editor")
+    local sampleSteps = {
+        { type = "cam", x = 100, y = 200, zoom = 2, duration = 1.0, ease = "inOut" },
+        { type = "wait", duration = 0.5 },
+    }
+    local ok = CutsceneEditor.save("_test_cutscene", sampleSteps)
+    truthy(ok, "saves _test_cutscene.json")
+    local loaded = CutsceneEditor.load("_test_cutscene")
+    eq(#loaded, 2, "loaded 2 steps")
+    eq(loaded[1].type, "cam", "step 1 is cam")
+    eq(loaded[1].x, 100, "step 1 x=100")
+    os.remove("content/cutscenes/_test_cutscene.json")
 end)
 
 -- ─────────────────────────────────────────────────────────────────────────────

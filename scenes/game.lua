@@ -11,9 +11,12 @@ local Components   = require('engine.ecs.components')
 local Editor       = require('tools.editor.editor')
 local StoryManager = require('engine.narrative.story_manager')
 local PluginLoader = require('engine.core.plugin_loader')
-local LayerStack   = require('engine.core.layer_stack')
-local DebugOverlay = require('engine.core.debug_overlay')
-local Input        = require('engine.core.input')
+local LayerStack     = require('engine.core.layer_stack')
+local DebugOverlay   = require('engine.core.debug_overlay')
+local Input          = require('engine.core.input')
+local MenuRuntime    = require('engine.ui.menu_runtime')
+local MenuEditor     = require('tools.menu_editor.editor')
+local CutsceneEditor = require('tools.directors_cut.editor')
 
 local Game = {}
 
@@ -93,6 +96,41 @@ function Game:buildLayers()
                 return DebugOverlay.mousepressed(x, y, btn, self)
             end
         end,
+    })
+
+    -- 2a. Menu Editor & Cutscene Editor (modal tools)
+    self.layers:push({
+        blocksUpdate  = function() return MenuEditor.isActive end,
+        blocksInput   = function() return MenuEditor.isActive or CutsceneEditor.isActive end,
+        update        = function(dt)
+            MenuEditor.update(dt)
+            CutsceneEditor.update(dt)
+        end,
+        draw          = function()
+            MenuEditor.draw()
+            CutsceneEditor.draw()
+        end,
+        mousepressed  = function(x, y, btn)
+            if MenuEditor.isActive then return MenuEditor.mousepressed(x, y, btn) end
+            if CutsceneEditor.isActive then return CutsceneEditor.mousepressed(x, y, btn) end
+        end,
+        mousemoved    = function(x, y)
+            MenuEditor.mousemoved(x, y)
+            CutsceneEditor.mousemoved(x, y)
+        end,
+        mousereleased = function()
+            MenuEditor.mousereleased()
+            CutsceneEditor.mousereleased()
+        end,
+    })
+
+    -- 2b. Data-Driven Game Menu Runtime
+    self.layers:push({
+        blocksUpdate = function() return MenuRuntime.isActive() end,
+        blocksInput  = function() return MenuRuntime.isActive() end,
+        draw         = function() MenuRuntime.draw() end,
+        keypressed   = function(key) return MenuRuntime.keypressed(key, self) end,
+        mousepressed = function(x, y, btn) return MenuRuntime.mousepressed(x, y, btn, self) end,
     })
 
     -- 2. In-Game Map Editor
@@ -221,9 +259,15 @@ function Game:load()
                 if trans then
                     trans.x = (targetX or 0) * self.world.tileSize
                     trans.y = (targetY or 0) * self.world.tileSize
-                    local destTile = self.world.getTileData and self.world:getTileData(targetX or 0, targetY or 0)
+                    local ts = self.world.tileSize or 32
+                    local destTile = self.world.getEffectiveTileAtPixel
+                        and self.world:getEffectiveTileAtPixel((targetX or 0) * ts + ts * 0.5, (targetY or 0) * ts + ts * 0.5, 0)
+                        or (self.world.getTileData and self.world:getTileData(targetX or 0, targetY or 0))
                     trans.z = (destTile and destTile.flags and destTile.flags.z) or 0
                 end
+            end
+            if PluginLoader.notifyMapChange then
+                PluginLoader.notifyMapChange(self.currentMapName)
             end
             Context.lastTeleportTile = {x = targetX or 0, y = targetY or 0}
             Context.transitioning    = false
@@ -250,6 +294,7 @@ function Game:draw()
     Systems.RenderSystem()
     PluginLoader.runSystems("draw")
     self.world:draw(4, 4, layerAlphas)
+    CutsceneEditor.drawWorld()
     DebugOverlay.drawWorld(self.world)
     Camera:detach()
 

@@ -333,10 +333,7 @@ function Editor.draw(world)
         local gx = math.floor(wx / world.tileSize)
         local gy = math.floor(wy / world.tileSize)
 
-        love.graphics.push()
-        love.graphics.translate(sw / 2, sh / 2)
-        love.graphics.scale(Camera.scale)
-        love.graphics.translate(-Camera.x, -Camera.y)
+        Camera:attach()
 
         if Camera.customBounds then
             local cb = Camera.customBounds
@@ -352,13 +349,21 @@ function Editor.draw(world)
             local maxY = math.max(Editor.dragStartY, gy)
 
             local alphaPulse = 0.4 + 0.6 * math.abs(math.sin(love.timer.getTime() * 5))
-            love.graphics.setColor(Editor.toolMode == "cbounds" and {0, 1, 1, alphaPulse} or {1, 1, 0, alphaPulse})
+            if Editor.toolMode == "cbounds" then
+                love.graphics.setColor(0, 1, 1, alphaPulse)
+            else
+                love.graphics.setColor(1, 1, 0, alphaPulse)
+            end
             love.graphics.setLineWidth(3 / Camera.scale)
             love.graphics.rectangle("line",
                 minX * world.tileSize, minY * world.tileSize,
                 (maxX - minX + 1) * world.tileSize, (maxY - minY + 1) * world.tileSize)
 
-            love.graphics.setColor(Editor.toolMode == "cbounds" and {0, 1, 1, 0.05} or {1, 1, 0, 0.05})
+            if Editor.toolMode == "cbounds" then
+                love.graphics.setColor(0, 1, 1, 0.05)
+            else
+                love.graphics.setColor(1, 1, 0, 0.05)
+            end
             love.graphics.rectangle("fill",
                 minX * world.tileSize, minY * world.tileSize,
                 (maxX - minX + 1) * world.tileSize, (maxY - minY + 1) * world.tileSize)
@@ -385,7 +390,8 @@ function Editor.draw(world)
             love.graphics.setLineWidth(2 / Camera.scale)
             love.graphics.rectangle("line", gx * world.tileSize, gy * world.tileSize, world.tileSize, world.tileSize)
         end
-        love.graphics.pop()
+        love.graphics.setLineWidth(1)
+        Camera:detach()
 
         -- Coordinate tooltip
         local txt = string.format("%d, %d", gx, gy)

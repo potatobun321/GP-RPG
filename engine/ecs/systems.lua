@@ -18,6 +18,9 @@ local Systems = {}
 local SpatialHash = {}
 local SpatialCache = {}
 local CELL_SIZE = 64
+local _currentIds = {}
+local _checkedIds = {}
+local ENTITY_Z_TOLERANCE = 16
 
 local function addToHash(id, minC, maxC, minR, maxR)
     for r = minR, maxR do
@@ -45,10 +48,10 @@ end
 
 local function updateSpatialHash()
     local colliders = Registry.queryCached("Transform|Collider", {"Transform", "Collider"})
-    local currentIds = {}
+    for k in pairs(_currentIds) do _currentIds[k] = nil end
     
     for _, cid in ipairs(colliders) do
-        currentIds[cid] = true
+        _currentIds[cid] = true
         local ct = Registry.get(cid, "Transform")
         local cc = Registry.get(cid, "Collider")
         local cx = ct.x + (cc.ox or 0)
@@ -71,7 +74,7 @@ local function updateSpatialHash()
     end
     
     for cid, cache in pairs(SpatialCache) do
-        if not currentIds[cid] then
+        if not _currentIds[cid] then
             removeFromHash(cid, cache[1], cache[2], cache[3], cache[4])
             SpatialCache[cid] = nil
         end
@@ -85,7 +88,7 @@ local function checkEntityCollision(id, nx, ny, w, h, entityZ)
     local minRow = math.floor(ny / CELL_SIZE)
     local maxRow = math.floor((ny + h) / CELL_SIZE)
     
-    local checked = {}
+    for k in pairs(_checkedIds) do _checkedIds[k] = nil end
     
     for r = minRow, maxRow do
         if SpatialHash[r] then
@@ -93,11 +96,11 @@ local function checkEntityCollision(id, nx, ny, w, h, entityZ)
                 local cell = SpatialHash[r][c]
                 if cell then
                     for cid in pairs(cell) do
-                        if cid ~= id and not checked[cid] then
-                            checked[cid] = true
+                        if cid ~= id and not _checkedIds[cid] then
+                            _checkedIds[cid] = true
                             local ct = Registry.get(cid, "Transform")
                             local cc = Registry.get(cid, "Collider")
-                            if (ct.z or 0) == ez then
+                            if math.abs((ct.z or 0) - ez) < ENTITY_Z_TOLERANCE then
                                 local cx = ct.x + (cc.ox or 0)
                                 local cy = ct.y + (cc.oy or 0)
                                 if nx < cx + cc.w and nx + w > cx and
@@ -190,11 +193,13 @@ function Systems.AnimationSystem(dt)
 end
 
 -- Resolve an animation key using the fallback chain.
-local function resolveAnim(animations, a, b, c, d)
+local function resolveAnim(animations, a, b, c, d, e, f)
     if a and animations[a] then return a end
     if b and animations[b] then return b end
     if c and animations[c] then return c end
     if d and animations[d] then return d end
+    if e and animations[e] then return e end
+    if f and animations[f] then return f end
     return nil
 end
 
